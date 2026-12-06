@@ -1,0 +1,1091 @@
+import { ErrorCode } from "@shared/types/errors";
+import type {
+  AlbumSummary,
+  ArtistSummary,
+  LibraryQuickSearchResult,
+  ScanProgress,
+} from "@shared/types/library";
+import type { Album, Artist, AudioQuality, Track } from "@shared/types/player";
+import type { TagEditRequest, TagWriteOutcome, TrackTags } from "@shared/types/tagEditor";
+import { httpPlugin, requestJson } from "../plugins/http";
+import { libraryPlugin, onScanProgress, type NativeMediaTrack } from "../plugins/library";
+import { playerPlugin, type NativeTrackMeta } from "../plugins/player";
+import { joinPath, storePlugin } from "../plugins/store";
+import { appPaths, dataFilePath, readDataJson, renderablePath, writeDataJson } from "./dataStore";
+
+/** 索引快照结构版本，字段变化时递增以丢弃旧快照 */
+const SNAPSHOT_VERSION = 1;
+
+/** 专辑封面缓存条目上限，超出后整体重置避免长期占用内存 */
+const COVER_CACHE_LIMIT = 1024;
+
+/** 并发解析专辑封面的上限，避免一次拉起过多插件调用 */
+const COVER_CONCURRENCY = 6;
+
+/** 头像预取并发数，与桌面 MusicBrainz 预取一致 */
+const PREFETCH_CONCURRENCY = 2;
+
+/** 头像查不到时的标记有效期 */
+const AVATAR_MISS_TTL = 7 * 24 * 60 * 60 * 1000;
+
+/** 单次选择封面的体积上限，与桌面一致 */
+const MAX_COVER_BYTES = 5 * 1024 * 1024;
+
+/** 标签覆盖表中内联封面的体积上限，超出则拒绝写入 */
+const MAX_OVERRIDE_COVER = 512 * 1024;
+
+/** 随机曲目单次返回上限 */
+const RANDOM_LIMIT = 500;
+
+/** 无法从索引推断时使用的默认扫描目录 */
+const DEFAULT_SCAN_DIR = "Music";
+
+/** 多艺术家分隔规则，与 electron/main/utils/metadata.ts 保持一致 */
+const ARTIST_SEPARATOR = /\s*(?:\bfeat\.?|\bft\.?)\s+|\s*[/&;,×|、，]\s*/i;
+
+/** MusicBrainz 要求可识别的 UA，否则会被限流 */
+const HTTP_HEADERS = {
+  "User-Agent": "SPlayer-Next/1.0 (https://github.com/SPlayer-Dev/SPlayer-Next)",
+};
+
+/** 索引快照，落盘为 library.json */
+interface LibrarySnapshot {
+  /** 结构版本 */
+  version: number;
+  /** 写入时间毫秒 */
+  updatedAt: number;
+  /** 扫描目录过滤条件，空数组表示不过滤 */
+  scanDirs: string[];
+  /** 归一化后的曲目 */
+  tracks: Track[];
+  /** 曲目 id → MediaStore 相对路径，用于目录过滤 */
+  relativePaths: Record<string, string>;
+}
+
+/** 标签覆盖记录，Android 无 TagLib，写入只落在本地覆盖表 */
+interface TagOverride {
+  title?: string;
+  artist?: string;
+  album?: string;
+  albumArtist?: string;
+  year?: number;
+  genre?: string;
+  trackNumber?: number;
+  discNumber?: number;
+  lyrics?: string;
+  cover?: string;
+}
+
+/** MusicBrainz 搜索响应中需要的字段 */
+interface MusicBrainzSearch {
+  artists?: Array<{ id?: string }>;
+}
+
+/** TheAudioDB 响应中需要的字段 */
+interface TheAudioDbResponse {
+  artists?: Array<{ strArtistThumb?: string | null; strArtistFanart?: string | null }> | null;
+}
+
+let tracks: Track[] = [];
+let scanDirs: string[] = [];
+let loaded = false;
+let loading: Promise<void> | null = null;
+let scanning = false;
+let cancelRequested = false;
+let albumCache: AlbumSummary[] | null = null;
+let artistCache: ArtistSummary[] | null = null;
+let overrideRecords: Record<string, TagOverride> = {};
+let persistChain: Promise<void> = Promise.resolve();
+let nativeProgressBound = false;
+
+const trackById = new Map<string, Track>();
+const relativePathById = new Map<string, string>();
+const coverByAlbum = new Map<string, string>();
+const albumCoverPending = new Map<string, Promise<string | null>>();
+const avatarInFlight = new Map<string, Promise<string | null>>();
+const pendingCoverUploads = new Map<string, string>();
+const scanListeners = new Set<(progress: ScanProgress) => void>();
+
+/**
+ * 生成稳定的 16 位十六进制指纹
+ * 渲染层没有 node:crypto，用双种子 FNV-1a 折叠路径，保证跨扫描稳定
+ * @param value - 待散列文本，通常是媒体 URI
+ * @returns 16 位十六进制字符串
+ */
+export const fingerprint = (value: string): string => {
+  let head = 0x811c9dc5;
+  let tail = 0x01000193;
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    head = Math.imul(head ^ code, 0x01000193) >>> 0;
+    tail = Math.imul(tail ^ code, 0x85ebca77) >>> 0;
+  }
+  const mixed = Math.imul(head ^ tail, 0xc2b2ae35) >>> 0;
+  return `${head.toString(16).padStart(8, "0")}${mixed.toString(16).padStart(8, "0")}`;
+};
+
+/** 去掉文件扩展名 */
+const stripExtension = (name: string): string => name.replace(/\.[^./]+$/, "");
+
+/**
+ * 按桌面规则拆分多艺术家文本
+ * @param raw - 标签中的艺术家文本
+ * @returns 艺术家数组，空文本返回空数组
+ */
+const parseArtists = (raw: string): Artist[] =>
+  raw
+    .split(ARTIST_SEPARATOR)
+    .map((name) => name.trim())
+    .filter(Boolean)
+    .map((name) => ({ name }));
+
+/** 艺术家数组拼成展示文本，与桌面 album.artist 的 join(" / ") 一致 */
+const artistLine = (artists: Artist[]): string =>
+  artists
+    .map((artist) => artist.name)
+    .filter(Boolean)
+    .join(" / ");
+
+/**
+ * 从扩展名推断编码格式
+ * @param displayName - MediaStore 显示名
+ * @returns 小写扩展名，未知为空串
+ */
+const codecOf = (displayName: string): string => {
+  const segments = displayName.split(".");
+  return segments.length > 1 ? segments[segments.length - 1].toLowerCase() : "";
+};
+
+/**
+ * 构造音质信息，字段缺失时返回 undefined
+ * @param native - MediaStore 曲目
+ * @returns 音质或 undefined
+ */
+const buildQuality = (native: NativeMediaTrack): AudioQuality | undefined => {
+  if (!native.bitrate && !native.sampleRate) return undefined;
+  return {
+    codec: codecOf(native.displayName),
+    sampleRate: native.sampleRate || 0,
+    channels: native.channels || 0,
+    bitsPerSample: 0,
+    bitRate: native.bitrate || 0,
+  };
+};
+
+/**
+ * 把 MediaStore 曲目归一化为桌面 Track
+ * @param native - 插件返回的曲目
+ * @returns 桌面结构的曲目
+ */
+const buildTrack = (native: NativeMediaTrack): Track => {
+  const albumName = native.album?.trim() ?? "";
+  const album: Album | undefined = albumName
+    ? { id: native.albumId || undefined, name: albumName }
+    : undefined;
+  return {
+    id: fingerprint(native.uri),
+    source: "local",
+    path: native.uri,
+    title: native.title?.trim() || stripExtension(native.displayName) || native.uri,
+    artists: parseArtists(native.artist ?? ""),
+    album,
+    duration: Math.max(0, Math.round(native.duration || 0)),
+    fileSize: native.size > 0 ? native.size : undefined,
+    mtime: native.dateModified > 0 ? native.dateModified : undefined,
+    quality: buildQuality(native),
+  };
+};
+
+/** 判断插件返回值是否是可用的曲目对象 */
+const isNativeTrack = (value: unknown): value is NativeMediaTrack => {
+  if (!value || typeof value !== "object") return false;
+  const record = value as Partial<NativeMediaTrack>;
+  return typeof record.uri === "string" && record.uri.length > 0;
+};
+
+/** 解析扫描 JSON 文本 */
+const parseNativeTracks = (text: string): NativeMediaTrack[] => {
+  try {
+    const parsed: unknown = JSON.parse(text);
+    return Array.isArray(parsed) ? parsed.filter(isNativeTrack) : [];
+  } catch {
+    return [];
+  }
+};
+
+/** 判断相对路径是否位于某扫描目录下 */
+const isUnderDir = (relativePath: string, dir: string): boolean =>
+  relativePath === dir || relativePath.startsWith(`${dir}/`);
+
+/** 判断两个扫描目录是否同一或互相嵌套 */
+const isRelatedDir = (left: string, right: string): boolean =>
+  left === right || left.startsWith(`${right}/`) || right.startsWith(`${left}/`);
+
+/** 判断插件曲目是否落在已配置的扫描目录内 */
+const inScanScope = (native: NativeMediaTrack): boolean =>
+  scanDirs.length === 0 || scanDirs.some((dir) => isUnderDir(native.relativePath ?? "", dir));
+
+/** 从索引收集顶层目录名，供 addScanDir 挑选候选 */
+const topLevelDirs = (): string[] => {
+  const seen = new Set<string>();
+  for (const relative of relativePathById.values()) {
+    const head = relative.split("/").filter(Boolean)[0];
+    if (head) seen.add(head);
+  }
+  return [...seen];
+};
+
+/** 重建 id 索引并失效聚合缓存 */
+const rebuildIndex = (): void => {
+  trackById.clear();
+  for (const track of tracks) trackById.set(track.id, track);
+  albumCache = null;
+  artistCache = null;
+};
+
+/** 按路径查找曲目 */
+const findByPath = (path: string): Track | undefined => tracks.find((item) => item.path === path);
+
+/** 读取标签覆盖记录 */
+const loadOverrides = async (): Promise<Record<string, TagOverride>> => {
+  const loadedTable = await readDataJson<Record<string, TagOverride>>(
+    await dataFilePath("tags.json"),
+  );
+  return loadedTable && typeof loadedTable === "object" ? loadedTable : {};
+};
+
+/** 保存标签覆盖记录 */
+const persistOverrides = async (): Promise<void> => {
+  try {
+    await writeDataJson(await dataFilePath("tags.json"), overrideRecords);
+  } catch (error) {
+    console.warn("[library] 标签覆盖保存失败", error);
+  }
+};
+
+/**
+ * 把标签覆盖应用到曲目对象上
+ * @param track - 目标曲目，就地修改
+ * @param override - 覆盖记录
+ */
+const applyOverride = (track: Track, override: TagOverride): void => {
+  if (override.title !== undefined) track.title = override.title;
+  if (override.artist !== undefined) track.artists = parseArtists(override.artist);
+  if (override.album !== undefined) {
+    track.album = override.album ? { id: track.album?.id, name: override.album } : undefined;
+  }
+  if (override.year !== undefined) track.year = override.year;
+  if (override.genre !== undefined) track.genre = override.genre;
+  if (override.trackNumber !== undefined) track.track = override.trackNumber;
+  if (override.discNumber !== undefined) track.disc = override.discNumber;
+  if (override.cover !== undefined) track.cover = override.cover;
+};
+
+/**
+ * 记住专辑封面地址，超出上限时整体重置
+ * @param albumId - MediaStore 专辑 id
+ * @param url - 可渲染地址，未找到传 null
+ */
+const rememberCover = (albumId: string, url: string | null): void => {
+  if (coverByAlbum.size >= COVER_CACHE_LIMIT) coverByAlbum.clear();
+  coverByAlbum.set(albumId, url ?? "");
+};
+
+/**
+ * 解析专辑封面，同一专辑的并发请求共享一次插件调用
+ * 系统媒体库没有封面时，退回读取该专辑首曲的内嵌封面
+ * @param albumId - MediaStore 专辑 id
+ * @param samplePath - 该专辑任一曲目路径，用于回退提取内嵌封面
+ * @returns 可渲染地址，无封面为 null
+ */
+const resolveAlbumCover = async (albumId: string, samplePath: string): Promise<string | null> => {
+  const pending = albumCoverPending.get(albumId);
+  if (pending) return pending;
+  const task = (async (): Promise<string | null> => {
+    try {
+      const cover = await libraryPlugin.albumCover({ albumId });
+      if (cover.path) return renderablePath(cover.path);
+    } catch {
+      // 交给内嵌封面回退
+    }
+    if (!samplePath) return null;
+    const meta = await extractMeta(samplePath);
+    return meta?.coverPath ? renderablePath(meta.coverPath) : null;
+  })();
+  albumCoverPending.set(albumId, task);
+  try {
+    return await task;
+  } finally {
+    albumCoverPending.delete(albumId);
+  }
+};
+
+/**
+ * 为一批曲目补齐专辑封面
+ * @param list - 曲目列表
+ */
+const ensureCovers = async (list: Track[]): Promise<void> => {
+  const missing = new Map<string, string>();
+  for (const track of list) {
+    const albumId = track.album?.id;
+    if (albumId && !coverByAlbum.has(albumId) && !missing.has(albumId)) {
+      missing.set(albumId, track.path ?? "");
+    }
+  }
+  if (!missing.size) return;
+  const pendingIds = [...missing.keys()];
+  let cursor = 0;
+  const worker = async (): Promise<void> => {
+    while (cursor < pendingIds.length) {
+      const albumId = pendingIds[cursor];
+      cursor += 1;
+      rememberCover(albumId, await resolveAlbumCover(albumId, missing.get(albumId) ?? ""));
+    }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(COVER_CONCURRENCY, pendingIds.length) }, () => worker()),
+  );
+};
+
+/**
+ * 计算曲目最终封面，覆盖表优先，其次专辑聚合
+ * @param track - 曲目
+ * @returns 封面地址
+ */
+const trackCover = (track: Track): string | undefined => {
+  const override = overrideRecords[track.path ?? ""];
+  if (override?.cover) return override.cover;
+  const albumId = track.album?.id;
+  if (albumId) {
+    const cached = coverByAlbum.get(albumId);
+    if (cached) return cached;
+  }
+  return track.cover;
+};
+
+/** 给曲目补上封面，无变化时复用原对象避免多余拷贝 */
+const attachCover = (track: Track): Track => {
+  const cover = trackCover(track);
+  if (!cover || cover === track.cover) return track;
+  return { ...track, cover };
+};
+
+/**
+ * 为一批曲目补齐封面
+ * @param list - 曲目列表
+ * @returns 带封面的曲目
+ */
+export const withCovers = async (list: Track[]): Promise<Track[]> => {
+  await ensureCovers(list);
+  return list.map(attachCover);
+};
+
+/** 序列化前剔除内联封面，避免 library.json 被 dataUrl 撑爆 */
+const withoutRuntimeCover = (track: Track): Track => {
+  if (!track.cover || !track.cover.startsWith("data:")) return track;
+  const copy: Track = { ...track };
+  delete copy.cover;
+  return copy;
+};
+
+/** 把索引写入 library.json，串行排队避免并发覆盖 */
+const persistLibrary = (): void => {
+  const snapshot: LibrarySnapshot = {
+    version: SNAPSHOT_VERSION,
+    updatedAt: Date.now(),
+    scanDirs,
+    tracks: tracks.map(withoutRuntimeCover),
+    relativePaths: Object.fromEntries(relativePathById),
+  };
+  persistChain = persistChain
+    .then(async () => writeDataJson(await dataFilePath("library.json"), snapshot))
+    .catch((error: unknown) => {
+      console.warn("[library] 索引保存失败", error);
+    });
+};
+
+/** 从快照恢复索引并重放标签覆盖 */
+const loadLibrary = async (): Promise<void> => {
+  const snapshot = await readDataJson<LibrarySnapshot>(await dataFilePath("library.json"));
+  if (snapshot && snapshot.version === SNAPSHOT_VERSION) {
+    tracks = Array.isArray(snapshot.tracks) ? snapshot.tracks : [];
+    scanDirs = Array.isArray(snapshot.scanDirs) ? snapshot.scanDirs : [];
+    relativePathById.clear();
+    for (const [id, relative] of Object.entries(snapshot.relativePaths ?? {})) {
+      relativePathById.set(id, relative);
+    }
+  }
+  overrideRecords = await loadOverrides();
+  for (const track of tracks) {
+    const override = overrideRecords[track.path ?? ""];
+    if (override) applyOverride(track, override);
+  }
+  rebuildIndex();
+  loaded = true;
+};
+
+/**
+ * 保证索引已从磁盘加载，多个调用共享同一次加载
+ */
+export const ensureLoaded = async (): Promise<void> => {
+  if (loaded) return;
+  if (!loading) {
+    loading = loadLibrary().finally(() => {
+      loading = null;
+    });
+  }
+  await loading;
+};
+
+/**
+ * 确保拥有读取音频的权限
+ * @returns 是否已获得授权，拒绝或异常返回 false
+ */
+const ensurePermission = async (): Promise<boolean> => {
+  try {
+    const current = await libraryPlugin.checkPermission();
+    if (current.granted || current.partial) return true;
+    const asked = await libraryPlugin.requestPermission();
+    return asked.granted || asked.partial;
+  } catch (error) {
+    console.warn("[library] 权限查询失败", error);
+    return false;
+  }
+};
+
+/** 广播扫描进度 */
+const emitScanProgress = (progress: ScanProgress): void => {
+  for (const listener of scanListeners) listener(progress);
+};
+
+/** 首次订阅时挂上原生进度事件 */
+const ensureNativeProgressBridge = (): void => {
+  if (nativeProgressBound) return;
+  nativeProgressBound = true;
+  onScanProgress((payload) => {
+    if (!scanning) return;
+    emitScanProgress({
+      phase: payload.phase === "done" ? "done" : "scanning",
+      total: payload.total,
+      scanned: payload.current,
+    });
+  });
+};
+
+/**
+ * 订阅扫描进度
+ * @param handler - 进度处理
+ * @returns 退订函数
+ */
+export const subscribeScanProgress = (handler: (progress: ScanProgress) => void): (() => void) => {
+  ensureNativeProgressBridge();
+  scanListeners.add(handler);
+  return (): void => {
+    scanListeners.delete(handler);
+  };
+};
+
+/**
+ * 触发一次全量扫描并重建索引
+ * @returns 成功标记与失败错误码
+ */
+export const scanLibrary = async (): Promise<{ ok: boolean; error?: ErrorCode }> => {
+  await ensureLoaded();
+  if (scanning) return { ok: false, error: ErrorCode.UNKNOWN };
+  const granted = await ensurePermission();
+  if (!granted) return { ok: false, error: ErrorCode.PERMISSION_DENIED };
+  scanning = true;
+  cancelRequested = false;
+  ensureNativeProgressBridge();
+  emitScanProgress({ phase: "scanning", total: 0, scanned: 0 });
+  try {
+    const result = await libraryPlugin.scan({ refresh: true });
+    const { text } = await storePlugin.readText({ path: result.path });
+    if (cancelRequested) return { ok: false, error: ErrorCode.UNKNOWN };
+    const natives = parseNativeTracks(text).filter(inScanScope);
+    const next = natives.map(buildTrack);
+    relativePathById.clear();
+    natives.forEach((native, index) =>
+      relativePathById.set(next[index].id, native.relativePath ?? ""),
+    );
+    for (const track of next) {
+      const override = overrideRecords[track.path ?? ""];
+      if (override) applyOverride(track, override);
+    }
+    tracks = next;
+    rebuildIndex();
+    persistLibrary();
+    emitScanProgress({ phase: "done", total: tracks.length, scanned: tracks.length });
+    return { ok: true };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.warn("[library] 扫描失败", message);
+    emitScanProgress({ phase: "error", total: 0, scanned: 0, error: message });
+    return { ok: false, error: ErrorCode.UNKNOWN };
+  } finally {
+    scanning = false;
+    cancelRequested = false;
+  }
+};
+
+/** 请求取消进行中的扫描，原生枚举无法中断，结果会在返回后丢弃 */
+export const cancelScan = (): void => {
+  if (scanning) cancelRequested = true;
+};
+
+/** 当前是否正在扫描 */
+export const isScanning = (): boolean => scanning && !cancelRequested;
+
+/** 读取全部已配置的扫描目录 */
+export const getScanDirs = (): string[] => [...scanDirs];
+
+/**
+ * 添加一个扫描目录，Android 无目录选择器，取索引中尚未覆盖的顶层目录
+ * @returns 新增目录或错误码
+ */
+export const addScanDir = async (): Promise<{ ok: boolean; dir?: string; error?: ErrorCode }> => {
+  await ensureLoaded();
+  const candidates = topLevelDirs();
+  const candidate =
+    candidates.find((dir) => !scanDirs.some((existing) => isRelatedDir(existing, dir))) ??
+    DEFAULT_SCAN_DIR;
+  if (scanDirs.some((existing) => isRelatedDir(existing, candidate))) {
+    return { ok: false, error: ErrorCode.SCAN_DIR_EXISTS };
+  }
+  scanDirs = [...scanDirs, candidate];
+  persistLibrary();
+  return { ok: true, dir: candidate };
+};
+
+/**
+ * 移除扫描目录并裁掉该目录下的曲目
+ * @param dir - 目录名
+ * @returns 成功标记与失败错误码
+ */
+export const removeScanDir = async (dir: string): Promise<{ ok: boolean; error?: ErrorCode }> => {
+  await ensureLoaded();
+  if (!scanDirs.includes(dir)) return { ok: false, error: ErrorCode.SCAN_DIR_NOT_FOUND };
+  cancelScan();
+  scanDirs = scanDirs.filter((item) => item !== dir);
+  if (scanDirs.length > 0) {
+    tracks = tracks.filter((track) => {
+      const keep = scanDirs.some((item) => isUnderDir(relativePathById.get(track.id) ?? "", item));
+      if (!keep) relativePathById.delete(track.id);
+      return keep;
+    });
+    rebuildIndex();
+  }
+  persistLibrary();
+  return { ok: true };
+};
+
+/** 读取全部曲目 */
+export const allTracks = async (): Promise<Track[]> => {
+  await ensureLoaded();
+  return withCovers([...tracks]);
+};
+
+/** 曲目总数 */
+export const trackCount = async (): Promise<number> => {
+  await ensureLoaded();
+  return tracks.length;
+};
+
+/** 按 id 顺序取曲目，缺失的 id 直接跳过 */
+export const tracksByIds = async (ids: string[]): Promise<Track[]> => {
+  await ensureLoaded();
+  const list = ids
+    .map((id) => trackById.get(id))
+    .filter((track): track is Track => track !== undefined);
+  return withCovers(list);
+};
+
+/** 专辑聚合列表，按首次出现顺序 */
+export const albumList = async (): Promise<AlbumSummary[]> => {
+  await ensureLoaded();
+  if (!albumCache) {
+    await ensureCovers(tracks);
+    const groups = new Map<string, AlbumSummary>();
+    for (const track of tracks) {
+      const name = track.album?.name;
+      if (!name) continue;
+      const cover = trackCover(track);
+      const existing = groups.get(name);
+      if (!existing) {
+        groups.set(name, { name, artist: artistLine(track.artists), cover, trackCount: 1 });
+        continue;
+      }
+      existing.trackCount += 1;
+      if (!existing.cover && cover) existing.cover = cover;
+    }
+    albumCache = [...groups.values()];
+  }
+  return albumCache;
+};
+
+/** 歌手聚合列表，按首次出现顺序，同曲重复歌手只计一次 */
+export const artistList = async (): Promise<ArtistSummary[]> => {
+  await ensureLoaded();
+  if (!artistCache) {
+    await ensureCovers(tracks);
+    const groups = new Map<string, { cover?: string; ids: Set<string> }>();
+    for (const track of tracks) {
+      const cover = trackCover(track);
+      for (const name of new Set(track.artists.map((artist) => artist.name).filter(Boolean))) {
+        const group = groups.get(name) ?? { cover: undefined, ids: new Set<string>() };
+        group.ids.add(track.id);
+        if (!group.cover && cover) group.cover = cover;
+        groups.set(name, group);
+      }
+    }
+    artistCache = [...groups.entries()].map(([name, group]) => ({
+      name,
+      cover: group.cover,
+      trackCount: group.ids.size,
+    }));
+  }
+  return artistCache;
+};
+
+/** 按专辑名取曲目，排序与桌面一致：音轨号缺失排后，再按路径 */
+export const albumTracks = async (albumName: string): Promise<Track[]> => {
+  await ensureLoaded();
+  const list = tracks.filter((track) => track.album?.name === albumName);
+  list.sort((left, right) => {
+    if (left.track === undefined && right.track !== undefined) return 1;
+    if (left.track !== undefined && right.track === undefined) return -1;
+    const delta = (left.track ?? 0) - (right.track ?? 0);
+    return delta !== 0 ? delta : (left.path ?? "").localeCompare(right.path ?? "");
+  });
+  return withCovers(list);
+};
+
+/** 按歌手名取曲目，大小写不敏感 */
+export const artistTracks = async (artistName: string): Promise<Track[]> => {
+  await ensureLoaded();
+  const target = artistName.trim().toLowerCase();
+  const list = tracks.filter((track) =>
+    track.artists.some((artist) => artist.name.toLowerCase() === target),
+  );
+  return withCovers(list);
+};
+
+/** 文本包含判断，等价于桌面 LIKE '%q%' */
+const containsText = (value: string | undefined, query: string): boolean =>
+  Boolean(value && value.toLowerCase().includes(query));
+
+/** 曲目是否命中标题 / 歌手 / 专辑 */
+const matchesTrack = (track: Track, query: string): boolean =>
+  containsText(track.title, query) ||
+  track.artists.some((artist) => containsText(artist.name, query)) ||
+  containsText(track.album?.name, query);
+
+/**
+ * 搜索曲目
+ * @param query - 关键字
+ * @returns 命中曲目
+ */
+export const searchTracks = async (query: string): Promise<Track[]> => {
+  await ensureLoaded();
+  const keyword = query.trim().toLowerCase();
+  if (!keyword) return [];
+  return withCovers(tracks.filter((track) => matchesTrack(track, keyword)));
+};
+
+/**
+ * 搜索窗分组搜索，标题命中优先，数量与桌面一致
+ * @param keyword - 关键字
+ * @returns 歌曲 / 专辑 / 歌手三组结果
+ */
+export const quickSearch = async (keyword: string): Promise<LibraryQuickSearchResult> => {
+  await ensureLoaded();
+  const query = keyword.trim().toLowerCase();
+  if (!query) return { tracks: [], albums: [], artists: [] };
+  const ranked = tracks
+    .filter((track) => matchesTrack(track, query))
+    .sort(
+      (left, right) =>
+        Number(containsText(right.title, query)) - Number(containsText(left.title, query)),
+    )
+    .slice(0, 5);
+  const albums = (await albumList()).filter((album) => containsText(album.name, query)).slice(0, 3);
+  const artists = (await artistList())
+    .filter((artist) => containsText(artist.name, query))
+    .slice(0, 3);
+  return { tracks: await withCovers(ranked), albums, artists };
+};
+
+/**
+ * 随机取一首曲目
+ * @returns 随机的曲目，索引为空时返回 null
+ */
+export const randomTrack = async (): Promise<Track | null> => {
+  await ensureLoaded();
+  if (!tracks.length) return null;
+  const picked = tracks[Math.floor(Math.random() * tracks.length)];
+  const [track] = await withCovers([picked]);
+  return track;
+};
+
+/**
+ * 随机取多首曲目，数量夹在 0..500
+ * @param limit - 期望数量
+ * @returns 随机曲目
+ */
+export const randomTracks = async (limit: number): Promise<Track[]> => {
+  await ensureLoaded();
+  const count = Math.max(0, Math.min(Math.floor(limit), RANDOM_LIMIT));
+  if (!count || !tracks.length) return [];
+  const pool = [...tracks];
+  const picked: Track[] = [];
+  while (picked.length < count && pool.length) {
+    const index = Math.floor(Math.random() * pool.length);
+    picked.push(pool[index]);
+    pool.splice(index, 1);
+  }
+  return withCovers(picked);
+};
+
+/**
+ * 删除曲目：申请系统删除并从索引移除
+ * @param paths - 曲目路径（MediaStore content:// 或文件路径）
+ * @returns 删除成功数与失败数
+ */
+export const deleteTracks = async (
+  paths: string[],
+): Promise<{ deleted: number; failed: number }> => {
+  await ensureLoaded();
+  const unique = [...new Set(paths.filter(Boolean))];
+  if (!unique.length) return { deleted: 0, failed: 0 };
+  let deleted = 0;
+  const removed = new Set<string>();
+  for (const path of unique) {
+    const track = findByPath(path);
+    if (!track) continue;
+    try {
+      const result = await libraryPlugin.deleteAudio({ uri: path });
+      if (!result.deleted) continue;
+    } catch {
+      continue;
+    }
+    deleted += 1;
+    removed.add(track.id);
+  }
+  if (removed.size) {
+    tracks = tracks.filter((track) => !removed.has(track.id));
+    for (const id of removed) relativePathById.delete(id);
+    rebuildIndex();
+    persistLibrary();
+  }
+  return { deleted, failed: unique.length - deleted };
+};
+
+/**
+ * 读取内嵌元数据，失败返回 null
+ * @param path - 曲目路径
+ * @returns 内嵌元数据
+ */
+const extractMeta = async (path: string): Promise<NativeTrackMeta | null> => {
+  try {
+    return await playerPlugin.extractMetadata({ url: path });
+  } catch (error) {
+    console.warn("[library] 读取元数据失败", error);
+    return null;
+  }
+};
+
+/** 取第一个非空文本 */
+const pickText = (...values: Array<string | null | undefined>): string | undefined => {
+  for (const value of values) {
+    const trimmed = value?.trim();
+    if (trimmed) return trimmed;
+  }
+  return undefined;
+};
+
+/**
+ * 读取标签，内嵌元数据打底，本地覆盖表优先
+ * @param path - 曲目路径
+ * @returns 标签或错误码
+ */
+export const readTags = async (path: string): Promise<TrackTags | { error: ErrorCode }> => {
+  await ensureLoaded();
+  const track = findByPath(path);
+  if (!track) return { error: ErrorCode.TAG_READ_FAILED };
+  const override = overrideRecords[path];
+  const meta = await extractMeta(path);
+  return {
+    title: pickText(override?.title, meta?.title, track.title),
+    artist: pickText(override?.artist, meta?.artist, artistLine(track.artists)),
+    album: pickText(override?.album, meta?.album, track.album?.name),
+    albumArtist: pickText(override?.albumArtist),
+    year: override?.year ?? track.year,
+    genre: override?.genre ?? track.genre,
+    trackNumber: override?.trackNumber ?? track.track,
+    discNumber: override?.discNumber ?? track.disc,
+    lyrics: pickText(override?.lyrics, meta?.lyrics),
+    hasCover: Boolean(override?.cover ?? meta?.coverPath ?? track.cover),
+  };
+};
+
+/** 把编辑请求合并进覆盖记录，undefined 表示不修改 */
+const mergeOverride = (path: string, edit: TagEditRequest): TagOverride => {
+  const next: TagOverride = { ...(overrideRecords[path] ?? {}) };
+  if (edit.title !== undefined) next.title = edit.title || undefined;
+  if (edit.artist !== undefined) next.artist = edit.artist || undefined;
+  if (edit.album !== undefined) next.album = edit.album || undefined;
+  if (edit.albumArtist !== undefined) next.albumArtist = edit.albumArtist || undefined;
+  if (edit.year !== undefined) next.year = edit.year || undefined;
+  if (edit.genre !== undefined) next.genre = edit.genre || undefined;
+  if (edit.trackNumber !== undefined) next.trackNumber = edit.trackNumber || undefined;
+  if (edit.discNumber !== undefined) next.discNumber = edit.discNumber || undefined;
+  if (edit.lyrics !== undefined) next.lyrics = edit.lyrics || undefined;
+  if (edit.coverPath !== undefined) {
+    next.cover = edit.coverPath
+      ? (pendingCoverUploads.get(edit.coverPath) ?? next.cover)
+      : undefined;
+  }
+  if (edit.coverUrl) next.cover = edit.coverUrl;
+  return next;
+};
+
+/**
+ * 写入标签，Android 无 TagLib，只更新本地覆盖表与内存曲目
+ * @param edits - 编辑请求列表
+ * @returns 每首曲目的写入结果
+ */
+export const writeTags = async (edits: TagEditRequest[]): Promise<TagWriteOutcome[]> => {
+  await ensureLoaded();
+  const outcomes: TagWriteOutcome[] = edits.map((edit) => {
+    const track = findByPath(edit.path);
+    if (!track) return { path: edit.path, success: false, error: ErrorCode.TAG_WRITE_FAILED };
+    const override = mergeOverride(edit.path, edit);
+    const cover = override.cover;
+    if (cover && cover.length > MAX_OVERRIDE_COVER) {
+      return { path: edit.path, success: false, error: ErrorCode.TAG_WRITE_FAILED };
+    }
+    overrideRecords[edit.path] = override;
+    applyOverride(track, override);
+    if (edit.coverPath) pendingCoverUploads.delete(edit.coverPath);
+    return { path: edit.path, success: true, track };
+  });
+  await persistOverrides();
+  persistLibrary();
+  return outcomes;
+};
+
+/**
+ * 打开系统文件选择器选择封面图片
+ * @returns 合成路径与预览 dataUrl，取消或超限返回错误码
+ */
+export const pickCoverImage = async (): Promise<
+  { path: string; dataUrl: string } | { error: ErrorCode }
+> => {
+  const file = await chooseImageFile();
+  if (!file) return { error: ErrorCode.FILE_NOT_SELECTED };
+  if (file.size > MAX_COVER_BYTES) return { error: ErrorCode.TAG_WRITE_FAILED };
+  try {
+    const dataUrl = await readImage(file);
+    const path = `upload://${fingerprint(`${file.name}:${file.size}:${file.lastModified}`)}`;
+    pendingCoverUploads.set(path, dataUrl);
+    return { path, dataUrl };
+  } catch (error) {
+    console.warn("[library] 封面读取失败", error);
+    return { error: ErrorCode.TAG_WRITE_FAILED };
+  }
+};
+
+/** 弹出隐藏的 file input 并等待用户选择，取消时返回 null */
+const chooseImageFile = (): Promise<File | null> =>
+  new Promise((resolve) => {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = "image/*";
+    input.style.display = "none";
+    document.body.appendChild(input);
+    let settled = false;
+    const finish = (file: File | null): void => {
+      if (settled) return;
+      settled = true;
+      input.remove();
+      resolve(file);
+    };
+    input.addEventListener("change", () => finish(input.files?.[0] ?? null), { once: true });
+    input.click();
+    // 系统选择器关闭后 WebView 重新获得焦点，此时无文件即视为取消
+    window.addEventListener(
+      "focus",
+      () =>
+        window.setTimeout(() => {
+          if (!settled) finish(input.files?.[0] ?? null);
+        }, 400),
+      { once: true },
+    );
+  });
+
+/**
+ * 读取图片为 dataUrl
+ * @param file - 图片文件
+ * @returns base64 dataUrl
+ */
+const readImage = (file: File): Promise<string> =>
+  new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result ?? ""));
+    reader.onerror = () => reject(reader.error ?? new Error("READ_FAILED"));
+    reader.readAsDataURL(file);
+  });
+
+/** 归一化歌手名，与桌面 MusicBrainz 缓存键一致 */
+const normalizeArtistName = (name: string): string => name.trim().toLowerCase();
+
+/** 读取头像索引 */
+const readAvatarTable = async (): Promise<Record<string, string>> => {
+  const table = await readDataJson<Record<string, string>>(await dataFilePath("avatars.json"));
+  return table && typeof table === "object" ? table : {};
+};
+
+/** 写入头像索引 */
+const persistAvatarTable = async (table: Record<string, string>): Promise<void> => {
+  try {
+    await writeDataJson(await dataFilePath("avatars.json"), table);
+  } catch (error) {
+    console.warn("[library] 头像索引保存失败", error);
+  }
+};
+
+/** 读取头像未命中标记的时间 */
+const readMissMarker = async (path: string): Promise<number | null> => {
+  const marker = await readDataJson<{ at: number }>(path);
+  return marker?.at ?? null;
+};
+
+/** 写入头像未命中标记 */
+const writeMissMarker = async (path: string): Promise<void> => {
+  try {
+    await writeDataJson(path, { at: Date.now() });
+  } catch (error) {
+    console.warn("[library] 头像标记写入失败", error);
+  }
+};
+
+/**
+ * 通过 MusicBrainz + TheAudioDB 查歌手头像 URL
+ * @param name - 歌手名
+ * @returns 头像图片 URL，未找到为 null
+ */
+const lookupAvatarUrl = async (name: string): Promise<string | null> => {
+  try {
+    const search = await requestJson<MusicBrainzSearch>({
+      url: `https://musicbrainz.org/ws/2/artist/?query=artist:${encodeURIComponent(name)}&fmt=json&limit=1`,
+      headers: HTTP_HEADERS,
+    });
+    const mbid = search.artists?.[0]?.id;
+    if (!mbid) return null;
+    const detail = await requestJson<TheAudioDbResponse>({
+      url: `https://www.theaudiodb.com/api/v1/json/2/artist-mb.php?i=${encodeURIComponent(mbid)}`,
+      headers: HTTP_HEADERS,
+    });
+    const entry = detail.artists?.[0];
+    return entry?.strArtistThumb || entry?.strArtistFanart || null;
+  } catch (error) {
+    console.warn("[library] 歌手头像查询失败", error);
+    return null;
+  }
+};
+
+/**
+ * 拉取并缓存单个歌手头像
+ * @param name - 歌手名
+ * @param key - 归一化后的缓存键
+ * @returns 可渲染地址，未找到为 null
+ */
+const resolveArtistAvatar = async (name: string, key: string): Promise<string | null> => {
+  const markerPath = joinPath(await appPaths(), "artists", `${fingerprint(key)}.miss`);
+  const missedAt = await readMissMarker(markerPath);
+  if (missedAt !== null && Date.now() - missedAt < AVATAR_MISS_TTL) return null;
+  const remote = await lookupAvatarUrl(name);
+  if (!remote) {
+    await writeMissMarker(markerPath);
+    return null;
+  }
+  try {
+    const response = await httpPlugin.request({
+      url: remote,
+      headers: HTTP_HEADERS,
+      saveTo: { filename: `avatar-${fingerprint(key)}`, suffix: ".jpg" },
+    });
+    if (!response.savedPath) {
+      await writeMissMarker(markerPath);
+      return null;
+    }
+    const table = await readAvatarTable();
+    table[key] = response.savedPath;
+    await persistAvatarTable(table);
+    return renderablePath(response.savedPath);
+  } catch (error) {
+    console.warn("[library] 歌手头像下载失败", error);
+    await writeMissMarker(markerPath);
+    return null;
+  }
+};
+
+/**
+ * 获取歌手头像，命中磁盘缓存时直接返回
+ * @param artistName - 歌手名
+ * @returns 可渲染地址，未找到为 null
+ */
+export const fetchArtistAvatar = async (artistName: string): Promise<string | null> => {
+  const name = artistName.trim();
+  if (!name) return null;
+  const key = normalizeArtistName(name);
+  const table = await readAvatarTable();
+  const cachedPath = table[key];
+  if (cachedPath) {
+    const { exists } = await storePlugin.exists({ path: cachedPath });
+    if (exists) return renderablePath(cachedPath);
+    delete table[key];
+    await persistAvatarTable(table);
+  }
+  const pending = avatarInFlight.get(key);
+  if (pending) return pending;
+  const task = resolveArtistAvatar(name, key);
+  avatarInFlight.set(key, task);
+  try {
+    return await task;
+  } finally {
+    avatarInFlight.delete(key);
+  }
+};
+
+/**
+ * 批量预取歌手头像
+ * @param artistNames - 歌手名列表
+ * @returns 归一化歌手名到可渲染地址的映射
+ */
+export const prefetchArtistAvatars = async (
+  artistNames: string[],
+): Promise<Record<string, string>> => {
+  const names = [...new Set(artistNames.map((name) => name.trim()).filter(Boolean))];
+  const result: Record<string, string> = {};
+  let cursor = 0;
+  const worker = async (): Promise<void> => {
+    while (cursor < names.length) {
+      const name = names[cursor];
+      cursor += 1;
+      const url = await fetchArtistAvatar(name).catch(() => null);
+      if (url) result[normalizeArtistName(name)] = url;
+    }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(PREFETCH_CONCURRENCY, names.length) }, () => worker()),
+  );
+  return result;
+};
+
+/**
+ * 判断曲目是否仍在索引中
+ * @param trackId - 曲目 id
+ * @returns 是否存在
+ */
+export const hasTrack = (trackId: string): boolean => trackById.has(trackId);

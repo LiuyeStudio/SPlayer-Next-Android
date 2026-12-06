@@ -1,0 +1,64 @@
+node_modules
+dist
+out
+build
+!/build/
+/build/*
+!/build/installer/
+.DS_Store
+.eslintcache
+.claude
+.agents
+docs/superpowers
+docs/.vitepress/cache
+docs/.vitepress/dist
+skills-lock.json
+*.log*
+__pycache__/
+*.py[cod]
+.vscode/settings.json
+.idea
+
+# Rust build artifacts
+**/target
+native/*/*.node
+native/*/*.tmp
+native/*/*.swp
+# native/*/index.d.ts
+package-lock.json
+
+# Android / Capacitor
+dist-android
+android/.gradle
+android/app/build
+android/build
+android/local.properties
+android/capacitor-cordova-android-plugins
+android/app/src/main/assets/public
+
+# Code signing certificates
+*.pfx
+*.p12
+
+# 发布交付目录（含 APK 与发布说明，仅本地保留）
+dist-delivery/
+
+# 探针脚本与产物（可复用的 *.mjs 已复制到 tools/probe/）
+.probe/
+
+# 脚本运行产物（截图、波形、日志）
+scripts/out/
+
+# 根目录临时产物与样例媒体
+*.apk
+*.aab
+*.zip
+*.wav
+shot-*.png
+
+# 凭据与环境变量
+.env
+.env.*
+*.keystore
+*.jks
+app-data/

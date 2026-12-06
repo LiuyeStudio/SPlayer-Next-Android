@@ -1,0 +1,91 @@
+import "virtual:uno.css";
+import "@/styles/global.css";
+
+import piniaPersistedstate from "pinia-plugin-persistedstate";
+import App from "./App.vue";
+import router from "./router";
+import i18n from "./i18n";
+
+import { useThemeStore } from "./stores/theme";
+import { useSettingsStore } from "./stores/settings";
+import { useHotkeyStore } from "./stores/hotkey";
+import { initPlayer, playFiles, restoreLastTrack } from "./core/player";
+import { handleOrpheus } from "./services/orpheus";
+import { installHotkeyManager } from "./core/hotkey/manager";
+import { vRipple } from "./directives/ripple";
+import { platform } from "./platform/capabilities";
+
+const pinia = createPinia();
+pinia.use(piniaPersistedstate);
+
+const app = createApp(App);
+app.directive("ripple", vRipple);
+app.use(pinia);
+app.use(router);
+app.use(i18n);
+
+// 初始化主题
+useThemeStore().init();
+
+// 同步语言设置
+watch(
+  () => useSettingsStore().locale,
+  (v) => {
+    i18n.global.locale.value = v;
+    window.api.system.setLocale(v);
+  },
+  { immediate: true },
+);
+
+/**
+ * 启动播放服务并分发冷启动任务
+ */
+const bootstrapPlayback = async (): Promise<void> => {
+  const pendingAudioFiles = await window.api.system.consumePendingAudioFiles();
+  const pendingOrpheusUrl = await window.api.system.consumePendingProtocolUrl();
+
+  if (pendingAudioFiles && pendingAudioFiles.length > 0) {
+    await playFiles(pendingAudioFiles);
+  } else if (pendingOrpheusUrl) {
+    await handleOrpheus(pendingOrpheusUrl);
+  } else {
+    await restoreLastTrack();
+  }
+};
+
+/**
+ * 挂载首屏
+ *
+ * 播放器初始化放在启动层退出之后，避免原生播放服务较慢时首屏被启动层挡住
+ */
+export const mountApplication = async (): Promise<void> => {
+  await router.isReady();
+  app.mount("#app");
+  await nextTick();
+};
+
+/**
+ * 安装平台专属能力
+ *
+ * 平台桥在 createApp 之前装好，那时 pinia 还不可用，浮窗同步器只能放到启动完成后动态加载
+ */
+const installPlatformFeatures = (): void => {
+  if (platform !== "android") return;
+  void import("./platform/android/desktop-lyric-sync")
+    .then((module) => module.installDesktopLyricSync())
+    .catch((err) => console.error("[desktop-lyric] install failed", err));
+};
+
+/** 启动层退出后初始化播放器、恢复播放和快捷键 */
+export const startApplication = (): void => {
+  installPlatformFeatures();
+  void (async () => {
+    await initPlayer();
+    console.log("[app] player ready");
+    await bootstrapPlayback();
+  })().catch(console.error);
+  useHotkeyStore()
+    .init()
+    .then(installHotkeyManager)
+    .catch((err) => console.error("[hotkey] init failed", err));
+};

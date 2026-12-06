@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="notification_channel_playback">播放控制</string>
+    <string name="notification_action_previous">上一首</string>
+    <string name="notification_action_play_pause">播放或暂停</string>
+    <string name="notification_action_next">下一首</string>
+    <string name="notification_action_like">喜欢</string>
+    <string name="notification_action_unlike">取消喜欢</string>
+</resources>

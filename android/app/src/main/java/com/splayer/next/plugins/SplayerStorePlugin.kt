@@ -1,0 +1,380 @@
+package com.splayer.next.plugins
+
+import android.app.Activity
+import android.content.Context
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import com.getcapacitor.JSArray
+import com.getcapacitor.JSObject
+import com.getcapacitor.Plugin
+import com.getcapacitor.PluginCall
+import com.getcapacitor.PluginMethod
+import com.getcapacitor.annotation.CapacitorPlugin
+import java.io.File
+import java.io.IOException
+
+/**
+ * 原生存储插件
+ *
+ * 为渲染层提供两类能力：轻量键值偏好（SharedPreferences 快照）与应用私有目录下的文件读写。
+ * 文件访问严格限制在应用数据根目录与外置缓存根目录内，越界路径直接拒绝，
+ * 避免 WebView 侧传入任意路径读写设备上的其他文件
+ */
+@CapacitorPlugin(name = "SplayerStore")
+class SplayerStorePlugin : Plugin() {
+    companion object {
+        /** 偏好存储文件名，与 WebView 侧镜像键保持一致 */
+        private const val PREFS_NAME = "splayer_store"
+
+        /** 数据根下的日志目录名 */
+        private const val LOGS_DIR = "logs"
+
+        /** 数据根下的数据库目录名 */
+        private const val DATABASE_DIR = "database"
+    }
+
+    /** 偏好存储，键值均为字符串 */
+    private val prefs by lazy { context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE) }
+
+    /** 应用数据根目录，优先使用外置私有目录，卸载后随应用一起清理 */
+    private val dataRoot: File by lazy {
+        val dir = context.getExternalFilesDir(null) ?: context.filesDir
+        if (!dir.exists()) dir.mkdirs()
+        dir
+    }
+
+    /** 缓存根目录 */
+    private val cacheRoot: File by lazy {
+        val dir = context.cacheDir
+        if (!dir.exists()) dir.mkdirs()
+        dir
+    }
+
+    /**
+     * 判断目标路径是否位于根目录之内
+     * @param file - 已规范化的目标路径
+     * @param root - 已规范化的根目录
+     * @returns 位于根目录及其子目录时为 true
+     */
+    private fun isInside(file: File, root: File): Boolean {
+        val rootPath = root.canonicalPath
+        val targetPath = file.canonicalPath
+        return targetPath == rootPath || targetPath.startsWith(rootPath + File.separator)
+    }
+
+    /**
+     * 校验并解析调用参数中的路径
+     *
+     * 解析结果必须是绝对路径，且落在数据根或缓存根之内；违规时直接 reject 并返回 null
+     * @param call - 当前调用
+     * @param name - 参数名
+     * @returns 规范化后的文件对象，校验失败时为 null
+     */
+    private fun resolvePath(call: PluginCall, name: String): File? {
+        val raw = call.getString(name)
+        if (raw.isNullOrBlank()) {
+            call.reject("缺少路径参数：$name")
+            return null
+        }
+        val candidate = File(raw)
+        if (!candidate.isAbsolute) {
+            call.reject("路径必须为绝对路径")
+            return null
+        }
+        val canonical = try {
+            candidate.canonicalFile
+        } catch (error: IOException) {
+            call.reject("路径无法解析", error)
+            return null
+        }
+        if (!isInside(canonical, dataRoot) && !isInside(canonical, cacheRoot)) {
+            call.reject("路径越界：仅允许访问应用数据目录与缓存目录")
+            return null
+        }
+        return canonical
+    }
+
+    /**
+     * 统计目录下的文件总字节数与文件个数
+     * @param dir - 目标目录
+     * @returns 字节数与文件数，目录不可读时为 0
+     */
+    private fun sumDirectory(dir: File): Pair<Long, Int> {
+        var bytes = 0L
+        var files = 0
+        val children = dir.listFiles() ?: return bytes to files
+        for (child in children) {
+            if (child.isDirectory) {
+                val nested = sumDirectory(child)
+                bytes += nested.first
+                files += nested.second
+            } else if (child.isFile) {
+                bytes += child.length()
+                files += 1
+            }
+        }
+        return bytes to files
+    }
+
+    /**
+     * 读取全部偏好快照
+     * @param call - 当前调用，返回 values 对象
+     */
+    @PluginMethod
+    fun getPrefs(call: PluginCall) {
+        val values = JSObject()
+        for ((key, value) in prefs.all) {
+            if (value is String) values.put(key, value)
+        }
+        call.resolve(JSObject().put("values", values))
+    }
+
+    /**
+     * 写入单个偏好
+     * @param call - 当前调用，参数 key 与 value
+     */
+    @PluginMethod
+    fun setPref(call: PluginCall) {
+        val key = call.getString("key")
+        val value = call.getString("value")
+        if (key.isNullOrBlank() || value == null) {
+            call.reject("缺少参数：key 或 value")
+            return
+        }
+        prefs.edit().putString(key, value).apply()
+        call.resolve()
+    }
+
+    /**
+     * 批量写入偏好
+     * @param call - 当前调用，参数 values 为键值对象
+     */
+    @PluginMethod
+    fun setPrefs(call: PluginCall) {
+        val values = call.getObject("values")
+        if (values == null) {
+            call.reject("缺少参数：values")
+            return
+        }
+        val editor = prefs.edit()
+        val keys = values.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            editor.putString(key, values.optString(key, ""))
+        }
+        editor.apply()
+        call.resolve()
+    }
+
+    /**
+     * 删除单个偏好
+     * @param call - 当前调用，参数 key
+     */
+    @PluginMethod
+    fun removePref(call: PluginCall) {
+        val key = call.getString("key")
+        if (key.isNullOrBlank()) {
+            call.reject("缺少参数：key")
+            return
+        }
+        prefs.edit().remove(key).apply()
+        call.resolve()
+    }
+
+    /**
+     * 读取文本文件
+     * @param call - 当前调用，参数 path，返回 text
+     */
+    @PluginMethod
+    fun readText(call: PluginCall) {
+        val file = resolvePath(call, "path") ?: return
+        bridge.execute {
+            if (!file.isFile) {
+                call.reject("文件不存在：${file.name}")
+                return@execute
+            }
+            try {
+                call.resolve(JSObject().put("text", file.readText(Charsets.UTF_8)))
+            } catch (error: IOException) {
+                call.reject("读取失败：${file.name}", error)
+            }
+        }
+    }
+
+    /**
+     * 写入文本文件，父目录不存在时自动创建
+     * @param call - 当前调用，参数 path 与 text，返回写入字节数 size
+     */
+    @PluginMethod
+    fun writeText(call: PluginCall) {
+        val file = resolvePath(call, "path") ?: return
+        val text = call.getString("text") ?: ""
+        bridge.execute {
+            try {
+                file.parentFile?.mkdirs()
+                file.writeText(text, Charsets.UTF_8)
+                call.resolve(JSObject().put("size", file.length()))
+            } catch (error: IOException) {
+                call.reject("写入失败：${file.name}", error)
+            }
+        }
+    }
+
+    /**
+     * 判断文件或目录是否存在
+     * @param call - 当前调用，参数 path，返回 boolean 型 exists
+     */
+    @PluginMethod
+    fun exists(call: PluginCall) {
+        val file = resolvePath(call, "path") ?: return
+        call.resolve(JSObject().put("exists", file.exists()))
+    }
+
+    /**
+     * 删除文件或目录，目录递归删除，目标不存在时视为成功
+     * @param call - 当前调用，参数 path
+     */
+    @PluginMethod
+    fun remove(call: PluginCall) {
+        val file = resolvePath(call, "path") ?: return
+        bridge.execute {
+            if (!file.exists()) {
+                call.resolve()
+                return@execute
+            }
+            if (file.deleteRecursively()) {
+                call.resolve()
+            } else {
+                call.reject("删除失败：${file.name}")
+            }
+        }
+    }
+
+    /**
+     * 列出目录下的直接子项
+     * @param call - 当前调用，参数 path，返回 entries 数组
+     */
+    @PluginMethod
+    fun list(call: PluginCall) {
+        val dir = resolvePath(call, "path") ?: return
+        if (!dir.isDirectory) {
+            call.reject("目录不存在：${dir.name}")
+            return
+        }
+        bridge.execute {
+            val entries = JSArray()
+            val children = dir.listFiles() ?: emptyArray()
+            for (child in children) {
+                val entry = JSObject()
+                    .put("path", child.absolutePath)
+                    .put("name", child.name)
+                    .put("isDirectory", child.isDirectory)
+                    .put("size", if (child.isFile) child.length() else 0L)
+                    .put("modifiedAt", child.lastModified())
+                entries.put(entry)
+            }
+            call.resolve(JSObject().put("entries", entries))
+        }
+    }
+
+    /**
+     * 创建目录，父目录不存在时一并创建
+     * @param call - 当前调用，参数 path
+     */
+    @PluginMethod
+    fun mkdir(call: PluginCall) {
+        val dir = resolvePath(call, "path") ?: return
+        bridge.execute {
+            if (dir.isDirectory || dir.mkdirs()) {
+                call.resolve()
+            } else {
+                call.reject("创建目录失败：${dir.name}")
+            }
+        }
+    }
+
+    /**
+     * 统计目录占用，目录不存在时返回零值
+     * @param call - 当前调用，参数 path，返回 bytes 与 files
+     */
+    @PluginMethod
+    fun statDir(call: PluginCall) {
+        val dir = resolvePath(call, "path") ?: return
+        bridge.execute {
+            val (bytes, files) = if (dir.isDirectory) sumDirectory(dir) else 0L to 0
+            call.resolve(JSObject().put("bytes", bytes).put("files", files))
+        }
+    }
+
+    /**
+     * 返回四个应用目录，供渲染层拼接缓存与日志路径
+     * @param call - 当前调用，返回 data、cache、logs、database
+     */
+    @PluginMethod
+    fun getPaths(call: PluginCall) {
+        bridge.execute {
+            val logs = File(dataRoot, LOGS_DIR)
+            val database = File(dataRoot, DATABASE_DIR)
+            if (!logs.exists()) logs.mkdirs()
+            if (!database.exists()) database.mkdirs()
+            call.resolve(
+                JSObject()
+                    .put("data", dataRoot.absolutePath)
+                    .put("cache", cacheRoot.absolutePath)
+                    .put("logs", logs.absolutePath)
+                    .put("database", database.absolutePath),
+            )
+        }
+    }
+
+    /**
+     * 结束当前 Activity，用于返回键在根页面时退出应用
+     * @param call - 当前调用，无返回值
+     */
+    @PluginMethod
+    fun exitApp(call: PluginCall) {
+        call.resolve()
+        bridge.activity?.finish()
+    }
+
+    /**
+     * 读取系统栏安全区，单位 dp
+     * 说明：Android WebView 的 env(safe-area-inset-*) 多数机型恒为 0，
+     * 渲染层启动时取真实值写入 --safe-top / --safe-bottom，避免内容顶到状态栏下
+     * @param call - 返回 { top, bottom }
+     */
+    @PluginMethod
+    fun getInsets(call: PluginCall) {
+        val activity = bridge.activity
+        val insets = ViewCompat.getRootWindowInsets(activity.window.decorView)
+        val density = activity.resources.displayMetrics.density
+        val bars =
+            insets?.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout(),
+            )
+        val fallback = fallbackBarSizes(activity)
+        val topPx = if (bars != null && (bars.top > 0 || bars.bottom > 0)) bars.top else fallback.first
+        val bottomPx =
+            if (bars != null && (bars.top > 0 || bars.bottom > 0)) bars.bottom else fallback.second
+        call.resolve(
+            JSObject()
+                .put("top", Math.round(topPx.toFloat() / density))
+                .put("bottom", Math.round(bottomPx.toFloat() / density)),
+        )
+    }
+
+    /**
+     * 系统栏兜底尺寸
+     * 说明：个别机型首帧拿不到 root insets，按系统资源推算，避免安全区恒为 0
+     * @param activity - 当前活动
+     * @returns 状态栏与导航栏高度（单位 px）
+     */
+    private fun fallbackBarSizes(activity: Activity): Pair<Int, Int> {
+        val resources = activity.resources
+        val statusId = resources.getIdentifier("status_bar_height", "dimen", "android")
+        val navId = resources.getIdentifier("navigation_bar_height", "dimen", "android")
+        val top = if (statusId > 0) resources.getDimensionPixelSize(statusId) else 0
+        val bottom = if (navId > 0) resources.getDimensionPixelSize(navId) else 0
+        return top to bottom
+    }
+}

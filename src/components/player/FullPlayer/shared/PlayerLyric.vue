@@ -1,0 +1,195 @@
+<script setup lang="ts">
+import { useStatusStore } from "@/stores/status";
+import { useMediaStore } from "@/stores/media";
+import { useSettingsStore } from "@/stores/settings";
+import { usePlaybackTime } from "@/composables/usePlaybackTime";
+import { useResponsiveLayout } from "@/composables/useResponsiveLayout";
+import { getCurrentTime } from "@/services/playback";
+import Lyrics from "@/components/player/Lyrics/index.vue";
+import * as player from "@/core/player";
+import { useFullPlayer } from "../context";
+
+const props = defineProps<{
+  /** 当前布局下歌词区域是否可见 */
+  visible: boolean;
+}>();
+
+const status = useStatusStore();
+const media = useMediaStore();
+const settings = useSettingsStore();
+const { lyricMounted, contentActive, onLyricReady } = useFullPlayer();
+const { isCompact } = useResponsiveLayout();
+
+const lyricRef = ref<InstanceType<typeof Lyrics>>();
+const initialLyricTimeMs = ref(0);
+const hasLyric = computed(() => media.parsedLyric.length > 0 || media.lyricLoading);
+
+/**
+ * 读取叠加单曲偏移后的歌词时间
+ * @returns 歌词时间（毫秒）
+ */
+const lyricTimeMs = (): number => getCurrentTime() + status.lyricOffsetMs;
+
+const { start: startTick, stop: stopTick } = usePlaybackTime((currentMs) => {
+  if (!status.trackLoading && !media.lyricLoading) {
+    lyricRef.value?.setCurrentTime(currentMs + status.lyricOffsetMs, player.isSeeking());
+  }
+});
+
+/** 仅在歌词实际可见时推送时间并运行渲染器 */
+const syncActivity = (): void => {
+  if (lyricMounted.value && contentActive.value && props.visible) {
+    lyricRef.value?.setCurrentTime(lyricTimeMs());
+    lyricRef.value?.resume();
+    startTick();
+  } else {
+    stopTick();
+    lyricRef.value?.freeze();
+  }
+};
+
+watch([lyricMounted, contentActive, () => props.visible], syncActivity, { flush: "post" });
+
+/** 引擎完成首次布局后同步运行状态并通知壳层 */
+const onReady = (): void => {
+  syncActivity();
+  onLyricReady();
+};
+
+// 挂载前记录初始时间；布局切换重建时同样生效。无歌词时引擎不会挂载，直接按就绪处理
+watch(
+  lyricMounted,
+  (mounted) => {
+    if (!mounted) return;
+    initialLyricTimeMs.value = lyricTimeMs();
+    if (!hasLyric.value) onLyricReady();
+  },
+  { immediate: true },
+);
+
+watch(hasLyric, (value) => {
+  if (!lyricMounted.value) return;
+  if (value) {
+    initialLyricTimeMs.value = lyricTimeMs();
+    return;
+  }
+  onLyricReady();
+});
+
+// 歌词变化时先推送精确时间
+watch(
+  () => media.parsedLyric,
+  () => lyricRef.value?.setCurrentTime(lyricTimeMs()),
+);
+
+// 切换歌词引擎时，重新计算初始并推送时间
+watch(
+  () => settings.lyric.engine,
+  () => {
+    initialLyricTimeMs.value = lyricTimeMs();
+    nextTick(syncActivity);
+  },
+);
+
+const handleLyricSeek = async (timeMs: number): Promise<void> => {
+  await player.seek(timeMs);
+  if (!status.isPlaying) await player.play();
+};
+
+/**
+ * 窄屏按视口宽度收敛字号，避免长句在手机上折行过多
+ * 上限取 6vw（约 24px），比桌面端小一档，长句才有足够宽度换行
+ */
+const lyricFontSize = computed(() => {
+  const base = settings.lyric.adaptiveFontSize
+    ? `calc(${settings.lyric.fontSize} / 1080 * 100vh)`
+    : `${settings.lyric.fontSize}px`;
+  return isCompact.value ? `clamp(18px, ${base}, 6vw)` : base;
+});
+
+const lyricSubFontSize = computed(() => {
+  if (settings.lyric.translationFontSizeFollowMain) return "max(0.5em, 12px)";
+  return settings.lyric.adaptiveFontSize
+    ? `max(12px, calc(${settings.lyric.translationFontSize} / 1080 * 100vh))`
+    : `${settings.lyric.translationFontSize}px`;
+});
+</script>
+
+<template>
+  <!-- 字号设在外层，让布局插入的头部信息与歌词同比缩放 -->
+  <div class="relative flex-1 min-h-0 flex flex-col" :style="{ fontSize: lyricFontSize }">
+    <slot name="header" />
+    <div
+      data-player-layout="lyric"
+      class="lyric-area relative flex-1 min-h-0"
+      :style="{
+        '--lp-credit-opacity': '1',
+        '--lp-sub-font-size': lyricSubFontSize,
+        fontWeight: String(settings.lyric.fontWeight),
+        fontFamily: settings.lyric.fontFamily || undefined,
+        '--lyric-font-zh': settings.lyric.fontFamilyChinese || undefined,
+        '--lyric-font-ja': settings.lyric.fontFamilyJapanese || undefined,
+        '--lyric-font-ko': settings.lyric.fontFamilyKorean || undefined,
+        '--lyric-font-latin': settings.lyric.fontFamilyLatin || undefined,
+        mixBlendMode: settings.lyric.lyricBlendMode,
+      }"
+    >
+      <Lyrics
+        v-if="lyricMounted && hasLyric"
+        ref="lyricRef"
+        :lyric-lines="media.parsedLyric"
+        :initial-time="initialLyricTimeMs"
+        :playing="status.isPlaying"
+        @seek="handleLyricSeek"
+        @ready="onReady"
+      />
+      <div
+        v-else-if="lyricMounted"
+        class="w-full h-full flex items-center justify-center text-cover/30"
+      >
+        暂无歌词
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.lyric-area {
+  filter: drop-shadow(0px 4px 6px rgba(0, 0, 0, 0.2));
+  mask: linear-gradient(
+    180deg,
+    hsla(0, 0%, 100%, 0) 0,
+    hsla(0, 0%, 100%, 0.6) 5%,
+    #fff 10%,
+    #fff 75%,
+    hsla(0, 0%, 100%, 0.6) 85%,
+    hsla(0, 0%, 100%, 0)
+  );
+}
+
+/* 窄屏兜底：超长英文单词、URL、连续标点等不可断串也必须折行，避免被 overflow 裁掉 */
+@media (max-width: 1023.98px) {
+  .lyric-area :deep(.lp-content),
+  .lyric-area :deep(.lp-main),
+  .lyric-area :deep(.lp-sub) {
+    max-width: 100%;
+  }
+
+  .lyric-area :deep(.lp-main),
+  .lyric-area :deep(.lp-sub) {
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+
+  .lyric-area :deep(.lp-main > span),
+  .lyric-area :deep(.lp-main .lp-word-text) {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+
+  /* 逐字容器默认 white-space: pre 不允许断行，窄屏放开后才不会撑破行宽 */
+  .lyric-area :deep(.lp-word-text) {
+    white-space: pre-wrap;
+  }
+}
+</style>

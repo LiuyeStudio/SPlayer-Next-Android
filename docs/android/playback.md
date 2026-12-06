@@ -1,0 +1,251 @@
+# Android 播放桥与原生播放器
+
+本文档描述 SPlayer-Next Android 版「播放桥 + 原生播放器插件 + 播放器界面移动适配」这一层的实现：
+
+在没有 Electron 主进程、没有 Node 环境的 WebView 里，渲染层如何继续用桌面版的 `window.api.player` /
+`window.api.nowPlaying` 契约驱动 Media3 ExoPlayer 播放，以及播放器界面在手机上的布局取舍。
+
+相关代码：
+
+- `src/platform/android/adapters/playback.ts` —— `createPlayerApi` / `createNowPlayingApi` /
+  `createAutomixApi` / `createMotionCoverApi` 四个工厂
+- `src/platform/android/plugins/player.ts` —— 已冻结的原生播放器契约，只读
+- `src/core/player/index.ts` —— 渲染层播放编排，Android 只加了一处早退保护
+- `src/components/player/**` —— 播放条、全屏播放页、队列抽屉、歌词与封面
+- `android/app/src/main/java/com/splayer/next/plugins/SplayerPlayerPlugin.kt` —— 原生播放插件与服务
+
+## 总体结构
+
+```
+PlayerBar / 全屏播放页
+  → src/core/player（loadToken / trackToken 竞态、队列真值、切歌裁决）
+  → window.api.player（Android 适配器）
+  → playerPlugin（Capacitor JSBridge，SplayerPlayer）
+  → SplayerPlayerPlugin（参数校验、事件转发）
+  → SplayerPlaybackService（MediaSessionService + ExoPlayer + MediaSession）
+  → 事件 stateChanged / position / ended / error / fftData / command
+  → 适配器按 token 过滤后投影成 PlayerEvent
+  → handleEvent（src/core/player/events.ts）写 status store 与播放时间源
+```
+
+播放实体必须活在服务里：WebView 退到后台、Activity 被回收后音频要继续播放，
+通知栏与锁屏控制也要继续可用。因此插件不持有 ExoPlayer，只通过同进程的
+`SplayerPlayerBridge` 拿到服务实例，命令与事件都在主线程上转发。
+
+## PlayerApi 映射
+
+桌面版的 30 个方法在这里全部有实现，形状与 `shared/types/player.ts` 完全一致：
+
+| 方法                                                                                                    | Android 实现                                                                                                    |
+| ------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `load(source, options)`                                                                                 | `playerPlugin.load`，本地路径先经 `convertFileSrc` 转成 WebView 可读地址再还原成本地 URI                        |
+| `play` / `pause` / `stop`                                                                               | 直通；`stop` 会递增本地 generation，让旧曲的迟到事件被丢弃                                                      |
+| `seek(positionMs)`                                                                                      | 直通，负值收敛到 0                                                                                              |
+| `setVolume` / `setSpeed`                                                                                | 直通，ExoPlayer 变速默认保音调                                                                                  |
+| `getStatus()`                                                                                           | `playerPlugin.getStatus` 轮询，同时由 `stateChanged` 事件推送，位置事件约 5Hz                                   |
+| `getStreamInfo()`                                                                                       | `NativeLoadResult`（格式、采样率）+ `extractMetadata`（位深、码率）+ 曲目质量兜底                               |
+| `getCoverRaw()`                                                                                         | `extractMetadata` 的 `coverPath` → `convertFileSrc` → `fetch` → `data:image/jpeg;base64,...`，拿不到返回 `null` |
+| `readLyricFile(path)`                                                                                   | 远程地址走 `httpPlugin.request`，本地文件走 `fetch(convertFileSrc(path))`                                       |
+| `setEqualizerEnabled` / `setEqualizerBands` / `setPreampGain`                                           | 合并进本地均衡器状态后整组 `setEqualizer` 下发                                                                  |
+| `setFftEnabled` / `getFftData`                                                                          | 直通；`fftData` 事件透传并缓存最近一帧供 `getFftData` 读取                                                      |
+| `getOutputDevices` / `getDefaultDeviceName` / `getSelectedDeviceName`                                   | 返回单设备「系统输出」                                                                                          |
+| `setOutputDevice` / `setPauseOnDeviceSwitch` / `reinit` / `setFadeDuration` / `setNormalizationEnabled` | 记录或空实现，保持 Promise 语义并返回成功                                                                       |
+| `setPitch` / `setPitchSync`                                                                             | ExoPlayer 不支持独立变调，`setPitch` 非 0 返回失败；`setPitchSync` 恒为成功                                     |
+| `syncPlayMode` / `syncQueueIndex` / `syncLikeState`                                                     | 只记录，用于通知栏的上一首/下一首与收藏状态                                                                     |
+| `dispatch` / `respondQueue` / `respondSeek`                                                             | 无主进程可仲裁，记录后立即返回；队列真值在渲染层                                                                |
+| `prepareNext` / `cancelPrepared` / `transitionPrepared`                                                 | 见下一节                                                                                                        |
+| `onEvent(cb)`                                                                                           | 本地订阅集合，适配器把原生事件投影成 `PlayerEvent` 后分发                                                       |
+
+秒与毫秒的单位差异与桌面一致：原生侧一律毫秒，渲染层不做二次换算（桌面 `toMs()` 的存在只是因为
+Rust 引擎内部用秒）。
+
+## 事件竞态
+
+桌面版的防竞态靠主进程的 `load_token`，Android 版把它搬到渲染层适配器：
+
+- 每次 `load` 递增 `generation`，用 `String(generation)` 作为 `NativeLoadOptions.token`
+- 原生事件（`stateChanged` / `position` / `ended` / `error`）都带回自己的 `token`
+- 适配器收到事件后与 `activeToken` 比对，不一致直接丢弃
+- `load` 返回时若 token 已被更新，返回 `{ success: false, error: LOAD_SUPERSEDED }`，
+  与桌面「新载入顶掉旧载入」的语义一致
+- `error` 事件额外携带 `httpStatus`，适配器据此区分鉴权失败（401/403）与网络故障
+- `stop()` 也递增 generation：停止后旧曲的 `position` / `ended` 不会再推进界面
+
+`src/core/player` 侧原有的 `loadToken` / `trackToken` / `pendingLoad` 机制完全保留，
+两层令牌互不干扰：适配器令牌管「原生事件是否属于当前载入」，
+core 令牌管「异步返回是否还属于当前用户操作」。
+
+## 队列真值与切歌
+
+Android 没有主进程，队列、播放模式、切歌裁决全部留在渲染层 `src/core/player`，
+`src/stores/queue.ts` 是唯一真值。适配器里的 `syncPlayMode` / `syncQueueIndex` /
+`syncLikeState` 只是把状态记下来喂给通知栏。
+
+预载与交接退化为「记录 pending → 直接 load」：
+
+- `prepareNext(id, source)` 记录 `{ id, source }`，并明确返回 `{ ready: false }`
+- `transitionPrepared(id, source, ...)` 命中记录时执行一次真实 `load`，未命中返回
+  `{ success: false, error: PLAYBACK_FAILED }`
+- `cancelPrepared(id)` 命中即清除
+
+为什么 `prepareNext` 不返回 `ready: true`：渲染层的 `trySmartTransition` 会在曲尾前
+5–9 秒（`TRANSITION_LOOKAHEAD_MS`）就调用 `transitionPrepared`，而 Android 侧没有原生
+PCM 备用槽位也没有交叉淡入，`transitionPrepared` 只能立即切歌，返回 `ready: true`
+会让当前曲目被提前 1–9 秒切断。因此 Android 一律走「曲尾自然切歌」。
+
+`src/core/player/index.ts` 的 `trySmartTransition` 里加了一处早退：
+`if (platform === "android") return;`。它是唯一一处 core 改动，作用是即使将来适配器
+误报 `ready: true`，也不会出现提前切断。
+
+原生通知栏 / 锁屏 / 蓝牙的「上一首、下一首、收藏」回到渲染层：
+插件把标准播放指令（`onPlayerCommandRequest` 里的 `COMMAND_SEEK_TO_NEXT*` /
+`COMMAND_SEEK_TO_PREVIOUS*`）和外部控制器的自定义指令（`ACTION_NEXT` / `ACTION_PREVIOUS` /
+`ACTION_TOGGLE_LIKE`）都转成 `command` 事件（`{ type: "next" | "prev" | "toggleLike" }`），
+适配器投影成对应的 `PlayerEvent`，由 `handleEvent` 调用 core 的 `nextTrack` /
+`prevTrack` / 收藏逻辑。
+
+播放列表里始终只有当前这一首，所以这些指令必须被拦截并返回失败，
+否则 ExoPlayer 会自己空转（甚至把媒体项清空），而渲染层的队列不会前进。
+播放与暂停不需要这条通道，MediaSession 自己就能处理，状态变化由 `stateChanged` 事件回推。
+
+## nowPlaying 与通知栏
+
+`NowPlayingApi` 在 Android 上同时承担两件事：
+
+- `update(payload)` 把当前曲目、时长、上一首/下一首、收藏状态转成
+  `playerPlugin.updateNowPlaying`，原生侧写进 Media3 的通知栏元数据
+- 歌词偏移 `setLyricOffset` / `onLyricOffsetChange` 必须有真实实现，
+  否则全屏歌词页的偏移调节没有回推，界面会「按了不动」
+  （偏移持久化在 localStorage，键 `splayer:lyric-offsets`，上限 200 条）
+
+`requestSnapshot()` 返回最近一次 `update` 的内容加本地播放状态，
+`onTrackChange` / `onLyricChange` / `onPositionSync` 在无桌面窗口的场景下是空订阅，
+但仍然返回退订函数以维持契约。
+
+通知栏元数据的刷新方式：Media3 的通知栏直接读「当前媒体项」的元数据，
+所以 `updateNowPlaying` 会替换当前媒体项并在替换后回到原播放位置。
+载入时媒体项元数据先置空，避免通知栏短暂显示上一首的曲名。
+
+## 原生实现要点
+
+- `SplayerPlaybackService : MediaSessionService` 持有 `ExoPlayer` 与 `MediaSession`，
+  播放开始时由 Media3 自动提升为前台服务，通知栏与锁屏控制由 Media3 生成
+- 音频焦点交给 Media3：`setAudioAttributes(attributes, true)`，
+  同时 `setHandleAudioBecomingNoisy(true)` 处理拔耳机
+- 位置事件由服务内的 `Runnable` 每 200ms 推一次（5Hz），只在 `isPlaying` 时运行
+- FFT：`Visualizer` 绑定播放会话 id，取波形做「抽样 DFT」，输出 64 段归一化到 0..1；
+  单声道数据同时填 `ldata` / `rdata`，渲染层按索引读取，缺失索引按 0 处理
+- 均衡器：`android.media.audiofx.Equalizer` 的 10 段 `setBandLevel`；
+  前置增益没有对应环节，用 `LoudnessEnhancer` 近似
+- 元数据：`MediaMetadataRetriever` 读内嵌标题/艺术家/专辑/时长/码率/采样率/位深与内嵌封面；
+  采样率与位深需要 Android 12+，低版本返回 0
+- 封面落盘：`cacheDir/covers/<sha256 前 32 位>.jpg`，目录上限 400 个文件，
+  超出后按修改时间清理最旧的
+- 载入等待：`prepare()` 之后要等 `STATE_READY` 才 resolve，超时 15s 按失败返回，
+  避免渲染层一直挂在 `loading`
+
+## 界面移动适配
+
+原则是尽量复用桌面组件，只在窄屏（`useResponsiveLayout` 的 `isCompact`，≤1023.98px）与
+能力判断（`can("windowControls")`、`can("desktopLyric")`、`can("automix")`）下切换形态，
+不把 `platform === "android"` 散落到组件里。
+
+- 播放条（`PlayerBar.vue`）：紧凑布局下按钮抬到 40px 触摸目标，左右内边距收窄
+- 全屏播放页（`FullPlayer/index.vue`）：紧凑布局支持从顶部 96px 内下滑关闭，
+  位移超过 96px 或速度超过 0.6 触发收起，否则回弹
+- 队列：窄屏改成底部抽屉（`QueuePanel.vue` 用 `Teleport` + 72vh 面板 + 把手下滑关闭），
+  宽屏仍是原来的右侧列；列表本体抽到 `QueueList.vue`，紧凑时删除按钮常驻且 44px
+- 顶栏（`PlayerTopBar.vue`）：没有窗口管理器，全屏与窗口按钮按 `can("windowControls")` 隐藏，
+  并留出 `env(safe-area-inset-top)`
+- 布局（`ClassicLayout` / `FullCoverLayout` / `FullLyricLayout` / `AppleLayout`）：
+  窄屏改成竖排（封面在上、歌词在下），队列列隐藏交给抽屉，
+  内容区上下边界改成 `calc(... + env(safe-area-inset-*))`
+- 底部控制（`PlayerBottomBar.vue`）：高度与内边距吸收 `env(safe-area-inset-bottom)`，
+  窄屏只保留收起与收藏，其余操作留给二级菜单
+- 歌词（`PlayerLyric.vue`）：窄屏字号改成 `clamp(18px, <原字号>, 7vw)`，避免长句折行过多
+- 封面（`PlayerCover.vue`）：尺寸由父级 class 决定，窄屏用 `min(52vw, 30vh)` 之类的视口相关值
+
+触摸目标统一 ≥44px，safe-area 只通过 `env()` 生效，桌面端这些值恒为 0，行为不变。
+
+## 需要工程侧补齐的配置
+
+`android/**` 不在本分区可改范围，以下内容需要 lead 补到工程里。
+
+`android/app/build.gradle` 依赖（当前工程已具备）：
+
+```gradle
+implementation "androidx.media3:media3-exoplayer:${rootProject.ext.media3Version}"
+implementation "androidx.media3:media3-session:${rootProject.ext.media3Version}"
+implementation "androidx.media3:media3-datasource-okhttp:${rootProject.ext.media3Version}"
+implementation "com.squareup.okhttp3:okhttp:${rootProject.ext.okhttpVersion}"
+```
+
+`media3Version = 1.11.1`、`okhttpVersion = 5.5.1`，定义在 `android/variables.gradle`。
+`media3-common`、`media3-datasource` 由上述坐标传递引入；`ListenableFuture` 来自
+`media3-session` 自带的 Guava 依赖，不需要额外声明。
+
+`AndroidManifest.xml` 增补：
+
+```xml
+<uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+<uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+<service
+    android:name="com.splayer.next.plugins.SplayerPlaybackService"
+    android:exported="false"
+    android:foregroundServiceType="mediaPlayback">
+    <intent-filter>
+        <action android:name="androidx.media3.session.MediaSessionService" />
+    </intent-filter>
+</service>
+```
+
+`MainActivity.java` 注册插件：
+
+```java
+registerPlugin(com.splayer.next.plugins.SplayerPlayerPlugin.class);
+```
+
+Android 13+ 的通知栏需要 `POST_NOTIFICATIONS` 运行时授权，未授权时播放正常但通知栏不出现，
+建议在首次播放前用 Capacitor 的权限接口申请。
+
+## 已知限制
+
+- 不支持交叉淡入与自动混音：`automix` 适配器保持合法 stub，`getStatus` 返回
+  `state: "missing"` 并带三个 `unsupported` 子模型
+- 不支持独立变调（`setPitch` 非 0 返回失败），变速保音调（`setPitchSync` 恒成功）
+- 内嵌歌词暂未解析：`MediaMetadataRetriever` 不暴露 USLT/内嵌 LRC，`extractMetadata`
+  的 `lyrics` 恒为空串，歌词走在线或外挂文件
+- 远程音源不做元数据提取（需要整段探测），封面与内嵌信息由流媒体分区的协议侧负责
+- 输出设备切换、独占模式、淡入淡出时长、响度归一化在 Android 上都是空实现，
+  仅保持接口语义
+- 通知栏的「上一首/下一首」按钮依赖自定义会话指令，Media3 版本升级时需要回归验证
+
+## 服务绑定
+
+Media3 的 `MediaSessionService` 只对带 `SERVICE_INTERFACE` action 的 intent 返回 binder。
+`SplayerPlayerPlugin.ensureBound()` 因此必须写成
+`Intent(context, SplayerPlaybackService::class.java).setAction(MediaSessionService.SERVICE_INTERFACE)`；
+早期版本漏了这个 action，`onBind` 返回空 binder，`onServiceConnected` 永不回调，排队命令留在
+`pending` 里，渲染层的 `player.setVolume` Promise 永远悬空 —— 表现为启动卡在 mount 阶段。
+
+兜底三件套：`onNullBinding` 里按失败处理、`SERVICE_BIND_TIMEOUT_MS`（3s）看门狗拒绝排队命令、
+插件销毁时 `failPending()` 让所有等待中的调用以错误结束。
+
+## 验证
+
+```bash
+cd 'D:\Project\App\SPlayer-Next-android'
+corepack pnpm typecheck:web > typecheck-playback.log 2>&1; "exit=$LASTEXITCODE"
+```
+
+Kotlin 部分用本机已装的 SDK 编译（JDK 21 + Gradle 9.8.2）：
+
+```bash
+$env:JAVA_HOME='C:\Program Files\Java\jdk-21.0.11'
+$env:ANDROID_HOME='D:\Soft\.build\android-sdk'
+& 'D:\Soft\.build\gradle-9.8.2\bin\gradle.bat' -p android :app:assembleDebug --console=plain
+```
+
+`gradlew` 在本机会卡在下载 Gradle 发行版（`Connect timed out`），所以直连本地安装的 Gradle。

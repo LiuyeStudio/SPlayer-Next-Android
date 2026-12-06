@@ -1,0 +1,72 @@
+import { registerNativePlugin } from "../native";
+
+/** 跨域请求选项 */
+export interface HttpRequestOptions {
+  /** 目标地址 */
+  url: string;
+  /** 请求方法 */
+  method?: "GET" | "POST" | "PUT" | "DELETE" | "HEAD";
+  /** 请求头 */
+  headers?: Record<string, string>;
+  /** 请求体，JSON 或表单字符串 */
+  body?: string | null;
+  /** 超时毫秒，缺省 20 秒 */
+  timeoutMs?: number;
+  /** 是否复用持久 cookie 罐 */
+  useCookies?: boolean;
+  /** 响应体以文件形式落盘，避免大响应占用内存 */
+  saveTo?: { filename: string; suffix?: string } | null;
+}
+
+/** 跨域请求结果 */
+export interface HttpResponse {
+  /** HTTP 状态码 */
+  status: number;
+  /** 响应头，键统一小写 */
+  headers: Record<string, string>;
+  /** 响应体，二进制请求时为空串 */
+  body: string;
+  /** 落盘路径，仅在 `saveTo` 时返回 */
+  savedPath: string | null;
+  /** 重定向后的最终地址 */
+  finalUrl: string;
+}
+
+/** 网易云网页登录结果，取消时只有 canceled */
+export interface NeteaseLoginResult {
+  /** 登录成功后取到的 cookie 串 */
+  cookie?: string;
+  /** 用户中途返回 */
+  canceled?: boolean;
+}
+
+/** 原生 HTTP 插件接口，绕过 WebView 的 CORS 限制 */
+export interface SplayerHttpPlugin {
+  /** 发起请求 */
+  request: (options: HttpRequestOptions) => Promise<HttpResponse>;
+  /** 清空 cookie 罐中的指定域，缺省清空全部 */
+  clearCookies: (options?: { domain?: string }) => Promise<void>;
+  /** 把 cookie 串写入原生持久 cookie 罐 */
+  setCookies: (options: { url: string; cookie: string }) => Promise<void>;
+  /** 打开网易云网页登录页，登录完成后回传 cookie */
+  openNeteaseLogin: () => Promise<NeteaseLoginResult>;
+}
+
+/** 原生 HTTP 代理，所有流媒体与在线平台请求走此通道 */
+export const httpPlugin = registerNativePlugin<SplayerHttpPlugin>("SplayerHttp");
+
+/**
+ * 以 JSON 解析响应
+ * @param options - 请求选项
+ * @returns 解析后的数据
+ */
+export const requestJson = async <T>(options: HttpRequestOptions): Promise<T> =>
+  JSON.parse((await httpPlugin.request(options)).body) as T;
+
+/**
+ * 以文本获取响应
+ * @param options - 请求选项
+ * @returns 响应文本
+ */
+export const requestText = async (options: HttpRequestOptions): Promise<string> =>
+  (await httpPlugin.request(options)).body;

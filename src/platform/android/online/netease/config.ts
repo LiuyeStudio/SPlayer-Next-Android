@@ -1,0 +1,74 @@
+/**
+ * 网易云接口常量
+ *
+ * 数值抄自 electron/main/apis/netease/core/config.ts，两侧必须保持一致，
+ * 否则签名结果与桌面端不同。Android 侧没有 node:os，客户端标识固定取 android
+ */
+
+/** AES-CBC 初始向量 */
+export const IV = "0102030405060708";
+/** weapi 第一层 AES 预设密钥 */
+export const PRESET_KEY = "0CoJUm6Qyw8W8jud";
+/** eapi AES 密钥 */
+export const EAPI_KEY = "e82ckenh8dichen8";
+/** weapi 随机 secretKey 字符集 */
+export const BASE62 = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+/** weapi RSA 公钥（1024bit，裸 RSA 无填充） */
+export const PUBLIC_KEY = `-----BEGIN PUBLIC KEY-----
+MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDgtQn2JZ34ZC28NWYpAUd98iZ37BUrX/aKzmFbt7clFSs6sXqHauqKWqdtLkF2KexO40H1YTX8z2lSgBBOAxLsvaklV8k4cBFK9snQXE9/DDaFt6Rr7iVZMldczhC0JNgTz+SHXT6CBHuX3e9SdB1Ua44oncaTWz7OBGLbCiK45wIDAQAB
+-----END PUBLIC KEY-----`;
+
+/** web 域名（weapi） */
+export const DOMAIN = "https://music.163.com";
+/** 客户端通用接口域名（api） */
+export const API_DOMAIN = "https://interface.music.163.com";
+/** 客户端 eapi 加密接口专用域名 */
+export const EAPI_DOMAIN = "https://interfacepc.music.163.com";
+
+/** 是否默认对响应体做 eapi 加密（e_r） */
+export const ENCRYPT_RESPONSE = false;
+
+/** 这些业务码视作 HTTP 200 成功（接口层的登录/重定向/限流语义） */
+export const SPECIAL_STATUS_CODES: ReadonlySet<number> = new Set([
+  201, 302, 400, 502, 800, 801, 802, 803,
+]);
+
+/** 客户端伪装：不同 os 标识对应的 appver / osver / channel */
+export const OS_MAP = {
+  pc: {
+    os: "pc",
+    appver: "3.1.29.205117",
+    osver: "Microsoft-Windows-10-Professional-build-19045-64bit",
+    channel: "netease",
+  },
+  android: {
+    os: "android",
+    appver: "8.20.20.231215173437",
+    osver: "14",
+    channel: "xiaomi",
+  },
+  iphone: {
+    os: "iPhone OS",
+    appver: "9.0.90",
+    osver: "16.2",
+    channel: "distribution",
+  },
+} as const;
+
+/** Android 端固定使用的客户端标识，等同主进程 os === "android" 分支 */
+export const ANDROID_CLIENT = OS_MAP.android;
+
+/** 不同加密方式下的 User-Agent */
+export const UA_MAP = {
+  weapi: {
+    pc: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36 Edg/124.0.0.0",
+  },
+  api: {
+    android:
+      "NeteaseMusic/9.5.61.260802021928(9005061);Dalvik/2.1.0 (Linux; U; Android 12; HBN-AL00 Build/cd737a2.0)",
+    iphone: "NeteaseMusic 9.0.90/5038 (iPhone; iOS 16.2; zh_CN)",
+  },
+} as const;
+
+/** 支持的加密方式，linuxapi / xeapi 在渲染层无法复刻，仅保留类型 */
+export type CryptoMode = "weapi" | "linuxapi" | "eapi" | "api" | "xeapi";

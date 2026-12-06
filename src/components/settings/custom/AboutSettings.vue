@@ -92,7 +92,10 @@ const handleCopyEnvInfo = (): void => {
 };
 
 interface Dependency {
-  name: string;
+  /** 项目原名，品牌名不翻译时直接展示 */
+  name?: string;
+  /** 名称文案 key，与 name 二选一，需要翻译的条目使用 */
+  nameKey?: string;
   descriptionKey: string;
   url: string;
 }
@@ -109,6 +112,11 @@ const dependencies: Dependency[] = [
     descriptionKey: "settings.about.dependencies.neteaseApi",
     url: "https://github.com/neteasecloudmusicapienhanced/api-enhanced",
   },
+  {
+    nameKey: "settings.about.windowsDeveloper",
+    descriptionKey: "settings.about.windowsDeveloperRole",
+    url: "https://github.com/SPlayer-Dev/SPlayer-Next",
+  },
 ];
 
 /** 社区与资讯入口 */
@@ -117,13 +125,7 @@ const community = computed(() => [
   { name: t("settings.about.officialSite"), url: HOMEPAGE_URL, icon: IconLucideRss },
 ]);
 
-/** 固定展示在首位的开发者 */
-const PINNED_DEVELOPER: Contributor = {
-  login: "NukeBean",
-  htmlUrl: "https://github.com/nukebean",
-  avatar: "https://github.com/nukebean.png",
-};
-
+/** 贡献者列表，取自当前发布仓库 */
 const developers = ref<Contributor[]>([]);
 const showAllDevelopers = ref(false);
 
@@ -135,14 +137,7 @@ const hasMoreDevelopers = computed(() => developers.value.length > 6);
 
 onMounted(async () => {
   try {
-    const list = await getContributors();
-    // 指定开发者固定排在首位，接口返回同名条目时去重
-    developers.value = [
-      PINNED_DEVELOPER,
-      ...list.filter(
-        (item) => item.login.toLowerCase() !== PINNED_DEVELOPER.login.toLowerCase(),
-      ),
-    ];
+    developers.value = await getContributors();
   } catch (error) {
     console.error("获取贡献者失败:", error);
   }
@@ -218,7 +213,7 @@ onMounted(async () => {
       <div class="animate-slide-in-item grid grid-cols-3 gap-2.5" :style="itemStyle(6)">
         <SCard
           v-for="dep in dependencies"
-          :key="dep.name"
+          :key="dep.url"
           variant="settings"
           hoverable
           :bordered="false"
@@ -226,7 +221,9 @@ onMounted(async () => {
           @click="openExternal(dep.url)"
         >
           <div class="flex items-center gap-1.5">
-            <span class="text-sm font-medium text-on-surface truncate">{{ dep.name }}</span>
+            <span class="text-sm font-medium text-on-surface truncate">
+              {{ dep.nameKey ? t(dep.nameKey) : dep.name }}
+            </span>
             <IconLucideArrowUpRight
               class="size-3.5 text-on-surface-variant/40 group-hover:text-primary transition-colors"
             />

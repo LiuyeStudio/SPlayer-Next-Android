@@ -920,6 +920,8 @@
       "commit": "提交",
       "date": "日期",
       "appVersion": "应用版本",
+      "windowsDeveloper": "SPlayer-Next Windows 开发人员",
+      "windowsDeveloperRole": "上游 Windows 桌面版创作者",
       "dependencies": {
         "lyrics": "类 Apple Music 歌词显示组件库",
         "neteaseApi": "NCM API 备份 + 增强"
@@ -2662,4 +2664,18 @@
     "matchHint": "不想手动填写标签？",
     "noMatches": "未找到匹配结果",
     "lyricsPlaceholder": "纯文本歌词，原样写入文件标签",
-    "s
+    "saveSuccess": "元数据已保存",
+    "saveFailed": "保存失败",
+    "fields": {
+      "title": "标题",
+      "artist": "艺术家",
+      "album": "专辑",
+      "albumArtist": "专辑艺术家",
+      "year": "年份",
+      "genre": "流派",
+      "trackNumber": "音轨号",
+      "discNumber": "碟号",
+      "lyrics": "内嵌歌词"
+    }
+  }
+}

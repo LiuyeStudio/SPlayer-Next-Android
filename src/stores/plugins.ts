@@ -228,6 +228,8 @@ export const usePluginsStore = defineStore("plugins", () => {
   return {
     list,
     loaded,
+    /** 各插件上次就绪时上报的音源，搜索页在插件未就绪时用它兜底 */
+    knownSources,
     menuContributions,
     marketPlugins,
     fetchMarket,

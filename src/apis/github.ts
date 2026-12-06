@@ -12,8 +12,8 @@ export interface Contributor {
   avatar: string;
 }
 
-/* 仓库标识 */
-const repoSlug = "SPlayer-Dev/SPlayer-Next";
+/* 仓库标识：贡献者取自当前发布的 Android 仓库 */
+const repoSlug = "LiuyeStudio/SPlayer-Next-Android";
 
 /**
  * 获取仓库贡献者列表

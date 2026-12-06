@@ -419,7 +419,7 @@ const { inset: keyboardInset } = useKeyboardInset();
         </h1>
         <!-- 平台切换：内置平台与插件音源平铺，别名显示、完整名称悬浮可查 -->
         <div
-          v-if="searchAvailable && platformTabs.length > 0"
+          v-if="searchAvailable && platformTabs.length > 1"
           class="platform-tabs flex min-w-0 shrink-0 items-center lt-compact:w-full"
           :title="selectedPlatformTitle || undefined"
         >
@@ -543,4 +543,21 @@ const { inset: keyboardInset } = useKeyboardInset();
         :padding-x="20"
         :padding-top="8"
         :padding-bottom="20"
- 
+        :has-more="states.playlists.hasMore"
+        :loading-more="states.playlists.loadingMore"
+        @click="
+          (item) => navigateToPlaylist(item.id, { source: status.searchPlatform, name: item.title })
+        "
+        @reach-bottom="onReachBottom('playlists')"
+      />
+    </div>
+  </div>
+</template>
+
+<style scoped>
+/* 别名只有 2–3 个字母：给每个 tab 保底宽度，音源多时由外层横向滚动，不隐藏任何音源 */
+.platform-tabs :deep([role="tab"]) {
+  flex: 1 0 auto;
+  min-width: 3rem;
+}
+</style>

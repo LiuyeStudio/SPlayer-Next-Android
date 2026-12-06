@@ -19,12 +19,23 @@ const props = withDefaults(
     cover?: boolean;
     /** 紧凑模式：只保留图标并压缩尺寸，供移动端控制条使用 */
     compact?: boolean;
+    /** 按钮尺寸（px），缺省时紧凑模式 32、其余走预设 */
+    size?: number;
+    /** 是否渲染播放列表入口，移动端把队列按钮放到控制行 */
+    showQueue?: boolean;
+    /** 追加在「更多」菜单末尾的入口 */
+    extraItems?: DropdownMenuItem[];
   }>(),
-  { cover: false, compact: false },
+  { cover: false, compact: false, showQueue: true, extraItems: () => [] },
 );
 
-/** 按钮尺寸：紧凑模式用固定像素，其余走预设 */
-const buttonSize = computed<number | "large">(() => (props.compact ? 32 : "large"));
+const emit = defineEmits<{
+  /** 「更多」菜单里追加项被选中 */
+  (event: "extra-select", key: string): void;
+}>();
+
+/** 按钮尺寸：显式像素优先，紧凑模式固定 32px，其余走预设 */
+const buttonSize = computed<number | "large">(() => props.size ?? (props.compact ? 32 : "large"));
 
 const { t } = useI18n();
 const status = useStatusStore();
@@ -68,20 +79,24 @@ const autoCloseOpen = ref(false);
 const abLoopOpen = ref(false);
 const fmModeOpen = ref(false);
 
+/** 「更多」菜单：内置入口在前，调用方追加的入口在后 */
 const moreMenuItems = computed<DropdownMenuItem[]>(() => [
   { key: "audioInfo", label: t("quality.outputInfo"), icon: IconLucideAudioWaveform },
   { key: "equalizer", label: t("equalizer.title"), icon: IconLucideSliders },
   { key: "speed", label: t("speed.title"), icon: IconLucideGauge },
   { key: "abLoop", label: t("abLoop.title"), icon: IconLucideRepeat2 },
   { key: "autoClose", label: t("autoClose.title"), icon: IconLucideClock },
+  ...props.extraItems,
 ]);
 
+/** 处理「更多」菜单选择，追加项的 key 交给调用方 */
 const onMoreMenuSelect = (key: string): void => {
   if (key === "audioInfo") status.audioInfoOpen = true;
   else if (key === "equalizer") equalizerOpen.value = true;
   else if (key === "speed") speedOpen.value = true;
   else if (key === "abLoop") abLoopOpen.value = true;
   else if (key === "autoClose") autoCloseOpen.value = true;
+  else emit("extra-select", key);
 };
 </script>
 
@@ -153,9 +168,9 @@ const onMoreMenuSelect = (key: string): void => {
     >
       <template #icon><IconLucideRadio /></template>
     </SButton>
-    <!-- 全屏播放器内播放列表 -->
+    <!-- 播放列表入口，移动端控制行已单独渲染队列按钮 -->
     <SButton
-      v-else-if="cover"
+      v-else-if="cover && showQueue"
       :type="buttonType"
       :variant="status.fullQueueOpen ? 'tertiary' : 'ghost'"
       circle
@@ -166,7 +181,7 @@ const onMoreMenuSelect = (key: string): void => {
       <template #icon><IconLucideListMusic /></template>
     </SButton>
     <!-- 常规播放列表气泡 -->
-    <div v-else class="contents lt-xs:hidden">
+    <div v-else-if="showQueue" class="contents lt-xs:hidden">
       <SPopover
         v-model:open="status.outerQueueOpen"
         trigger="click"

@@ -181,7 +181,12 @@ Android 返回的是 `https://localhost/_capacitor_file_...` 形式的同源地�
   `getPlayHistoryHourly()` 返回固定 24 桶
 - `getTopTracks` / `getRecentTracks` 按 cacheKey 等价的曲目键去重，
   专辑/歌手维度按 `album.name` / `artists[0].name` 归并
-- `getLibraryStats()` 返回全零结构：曲库索引在 SQLite 里，由曲库分区维护
+- 会话结算前（切歌、播完、退出）进行中的一首不计入落盘记录，读取时由
+  `src/core/player/stats.ts` 的 `peekLivePlay()` 提供快照，经 `setLivePlay()` 并入聚合结果，
+  「总播放次数 / 总收听时长」在读数上补上这一条
+- `getLibraryStats()` 由本地曲库索引聚合：`libraryIndex.allTracksLite()` 取曲目快照，
+  `libraryStats.aggregateLibraryStats()` 统计歌曲数、按专辑名/歌手名去重的专辑与歌手数、
+  总时长、总体积与 codec 分布，不再返回全零结构
 
 ## 快捷键（hotkey）
 

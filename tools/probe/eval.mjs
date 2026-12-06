@@ -14,7 +14,10 @@ if (!page) {
   process.exit(1);
 }
 
-const ws = new WebSocket(page.webSocketDebuggerUrl, { perMessageDeflate: false, maxPayload: 64 * 1024 * 1024 });
+const ws = new WebSocket(page.webSocketDebuggerUrl, {
+  perMessageDeflate: false,
+  maxPayload: 64 * 1024 * 1024,
+});
 await new Promise((res, rej) => {
   ws.once("open", res);
   ws.once("error", rej);

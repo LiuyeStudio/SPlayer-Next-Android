@@ -54,4 +54,10 @@ export const fetchKugouLoginStatus = async (): Promise<PlatformProfile | null> =
  * Android 清持久罐的 `kugou.com` 域
  */
 export const logoutKugou = async (): Promise<void> => {
-  await wi
+  await window.api.apis.clearSession("kugou");
+};
+
+export const setKugouCookie = async (cookie: string): Promise<boolean> => {
+  const result = await window.api.apis.setCookie("kugou", cookie);
+  return result.ok;
+};

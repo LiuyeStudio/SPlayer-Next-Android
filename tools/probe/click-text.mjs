@@ -6,7 +6,10 @@ const index = Number(process.argv[3] || 0);
 const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
 const page = targets.find((t) => t.type === "page");
 const WebSocket = (await import("ws")).default;
-const ws = new WebSocket(page.webSocketDebuggerUrl, { perMessageDeflate: false, maxPayload: 8 * 1024 * 1024 });
+const ws = new WebSocket(page.webSocketDebuggerUrl, {
+  perMessageDeflate: false,
+  maxPayload: 8 * 1024 * 1024,
+});
 await new Promise((res, rej) => {
   ws.once("open", res);
   ws.once("error", rej);
@@ -27,7 +30,11 @@ const send = (method, params) =>
     ws.send(JSON.stringify({ id, method, params }));
   });
 const evaluate = async (expression) => {
-  const resp = await send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true });
+  const resp = await send("Runtime.evaluate", {
+    expression,
+    returnByValue: true,
+    awaitPromise: true,
+  });
   if (resp.result?.exceptionDetails) {
     console.error("EXCEPTION", resp.result.exceptionDetails.text);
     return null;
@@ -54,7 +61,19 @@ if (!target) {
   console.error("未找到目标元素");
   process.exit(1);
 }
-await send("Input.dispatchMouseEvent", { type: "mousePressed", x: target.x, y: target.y, button: "left", clickCount: 1 });
-await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: target.x, y: target.y, button: "left", clickCount: 1 });
+await send("Input.dispatchMouseEvent", {
+  type: "mousePressed",
+  x: target.x,
+  y: target.y,
+  button: "left",
+  clickCount: 1,
+});
+await send("Input.dispatchMouseEvent", {
+  type: "mouseReleased",
+  x: target.x,
+  y: target.y,
+  button: "left",
+  clickCount: 1,
+});
 console.log(JSON.stringify(target));
 ws.close();

@@ -63,6 +63,7 @@ const expand = (): void => setPlayerExpanded(true);
           :size="44"
           :loading="isLoading"
           :disabled="!displayTrack && !isLoading"
+          data-player-bar-toggle
           @click="player.togglePlay()"
         >
           <template #icon>
@@ -81,7 +82,13 @@ const expand = (): void => setPlayerExpanded(true);
           content-class="!p-0 w-[min(18rem,calc(100vw-2rem))] h-[min(60vh,520px)] overflow-hidden"
         >
           <template #trigger>
-            <SButton variant="ghost" circle :size="44" :title="$t('playlist.title')">
+            <SButton
+              variant="ghost"
+              circle
+              :size="44"
+              :title="$t('playlist.title')"
+              data-player-bar-queue
+            >
               <template #icon><IconLucideListMusic /></template>
             </SButton>
           </template>
@@ -91,4 +98,7 @@ const expand = (): void => setPlayerExpanded(true);
     </div>
     <!-- 进度：只读细线，不可拖拽、无时间文字与提示 -->
     <div aria-hidden="true" class="h-[3px] w-full shrink-0 bg-on-surface/15">
-      <div class="h-full bg-primary" :style="{ width: `${pro
+      <div class="h-full bg-primary" :style="{ width: `${progressPercent}%` }" />
+    </div>
+  </div>
+</template>

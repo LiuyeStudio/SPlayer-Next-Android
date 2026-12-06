@@ -1,4 +1,5 @@
 import { createRouter, createWebHashHistory } from "vue-router";
+import { trackSettingsEntry } from "@/components/settings/back-target";
 
 const router = createRouter({
   history: createWebHashHistory(),
@@ -133,5 +134,8 @@ const router = createRouter({
     },
   ],
 });
+
+// 设置页返回按钮需要区分「从分类列表进来」与「直达某个分类」，入口方式跟随路由记录
+trackSettingsEntry(router);
 
 export default router;

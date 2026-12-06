@@ -591,6 +591,15 @@ export const trackCount = async (): Promise<number> => {
   return tracks.length;
 };
 
+/**
+ * 取全部曲目的轻量快照，不解析封面
+ * @returns 曲目数组，供统计等只读聚合使用
+ */
+export const allTracksLite = async (): Promise<Track[]> => {
+  await ensureLoaded();
+  return [...tracks];
+};
+
 /** 按 id 顺序取曲目，缺失的 id 直接跳过 */
 export const tracksByIds = async (ids: string[]): Promise<Track[]> => {
   await ensureLoaded();

@@ -92,7 +92,7 @@ Web Crypto 不提供 ECB，这里用「每 16 字节单独做一次 CBC、IV 全
 
 登录成功后接口会在响应体里回填 `cookie` 串（与主进程一致），渲染层只把它当作「凭据已到位」的标记，真正的登录态在 jar 里
 
-`clearSession("netease")` 调用 `httpPlugin.clearCookies()` 清空整库并清掉镜像；jar 里只有网易云自己的会话，整库清不会波及其他平台。系统 WebView 的 cookie 是另一套存储，由登录页在加载前清空（`NeteaseLoginActivity.loadLoginPage`），否则残留的 `MUSIC_U` 会让下一次网页登录直接以旧账号身份成功
+`clearSession(platform)` 调 `httpPlugin.clearCookies({ domain })` 按平台清持久罐：网易云 `163.com`、QQ 音乐 `qq.com`、酷狗 `kugou.com`，并清掉网易云的渲染层镜像。三个平台的会话都在同一个 jar 里（插件请求同样 `useCookies`），按域清可以保证退出一个平台不会把其他平台一起登出。系统 WebView 的 cookie 是另一套存储，由登录页在加载前清空（`NeteaseLoginActivity.loadLoginPage`），打开登录页前渲染层还会再清一次持久罐的网易云域，否则残留的 `MUSIC_U` 会让下一次网页登录直接以旧账号身份成功
 
 登录态校验走 `login_status`，返回结构与主进程一致：`code: 200` 时把响应体包成 `{ data: { ...body } }`，渲染层从 `data.account` / `data.profile` 判断是否已登录；未登录时服务端返回 301，请求层按失败抛出，`status` 与 `body` 原样透传给渲染层
 

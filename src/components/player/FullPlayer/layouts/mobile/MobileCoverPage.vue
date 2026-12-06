@@ -7,6 +7,8 @@ import { useSettingsStore } from "@/stores/settings";
 import { getValidArtists } from "@shared/utils/track";
 import { getQualityLabel } from "@/utils/quality";
 import { navigateToArtist } from "@/utils/navigate";
+import { setPlayerExpanded } from "@/services/playerTransition";
+import { resolvePreviewFontSize } from "@/utils/lyric/fontSize";
 import PlayerCover from "../../shared/PlayerCover.vue";
 
 const emit = defineEmits<{
@@ -17,6 +19,7 @@ const emit = defineEmits<{
 const media = useMediaStore();
 const status = useStatusStore();
 const settings = useSettingsStore();
+const router = useRouter();
 const { t } = useI18n();
 
 /** 顶栏占位高度，与 PlayerTopBar 的 min-h-14 加安全区保持一致 */
@@ -51,27 +54,50 @@ const coverSize = computed(() => {
 });
 
 /**
- * 歌手是否可跳转：非本地来源需要有真实 id
+ * 歌手是否可跳转：本地按名称聚合，其余来源要有真实 id，插件音源退回按名称搜索
  * @param artist - 待判定歌手
  * @returns 是否渲染为可点击链接
  */
 const isArtistLinkable = (artist: Artist): boolean => {
-  const source = track.value?.source;
   if (!artist.name) return false;
-  if (source && source !== "local") return !!artist.id;
-  return true;
+  const source = track.value?.source;
+  if (source === "plugin") return true;
+  if (!source || source === "local") return true;
+  return !!artist.id;
 };
 
 /**
- * 跳转到歌手页
+ * 按名称搜索歌手，沿用当前插件音源的上下文
+ * @param artist - 被点击的歌手
+ */
+const searchArtist = (artist: Artist): void => {
+  const plugin = track.value?.plugin;
+  void router.push({
+    name: "search",
+    query: {
+      q: artist.name,
+      ...(plugin ? { plugin: plugin.pluginId, source: plugin.source } : {}),
+    },
+  });
+};
+
+/**
+ * 跳转到歌手页，插件音源没有详情页接口时退回搜索
  * @param artist - 被点击的歌手
  */
 const openArtist = (artist: Artist): void => {
-  navigateToArtist(artist.name, {
+  if (track.value?.source === "plugin") {
+    searchArtist(artist);
+    setPlayerExpanded(false);
+    return;
+  }
+  const navigated = navigateToArtist(artist.name, {
     source: track.value?.source,
     artistId: artist.id,
     serverId: track.value?.serverId,
   });
+  // 播放页盖在所有路由之上，跳转后不收起就会停在播放页
+  if (navigated) setPlayerExpanded(false);
 };
 
 /**
@@ -90,17 +116,19 @@ const currentIndex = computed(() =>
 const hasLyric = computed(() => media.parsedLyric.length > 0);
 const hintText = computed(() => (media.lyricLoading ? "歌词加载中" : "暂无歌词"));
 
-/** 预览窗口固定五行，首尾两行做模糊淡化，中间三行清晰 */
-const LYRIC_WINDOW_SIZE = 5;
-/** 歌词字号与全屏歌词保持一致，避免两个界面观感割裂 */
-const lyricFontSize = computed(() => {
-  const size = Number(settings.lyric.fontSize);
-  if (!Number.isFinite(size) || size <= 0) return 18;
-  return Math.min(26, Math.max(16, Math.round(size)));
-});
+/** 预览窗口固定三行，当前行居中，上下两行做模糊淡化 */
+const LYRIC_WINDOW_SIZE = 3;
+/** 当前行折行后的最大行数，超出用省略号收尾，窗口高度才有上限 */
+const CURRENT_MAX_LINES = 2;
+/** 字号与全屏歌词共用设置但收窄一档，长句才有换行余地 */
+const lyricFontSize = computed(() => resolvePreviewFontSize(settings.lyric.fontSize));
 const lyricLineHeight = computed(() => Math.round(lyricFontSize.value * 1.55));
+/** 窗口高度为当前行预留折行空间，长句换成两行时不会撑开或裁切 */
+const lyricWindowHeight = computed(
+  () => lyricLineHeight.value * (LYRIC_WINDOW_SIZE + CURRENT_MAX_LINES - 1),
+);
 
-/** 预览窗口：以当前行为中心取五行，不足时补空行保持高度稳定 */
+/** 预览窗口：以当前行为中心取三行，不足时补空行保持高度稳定 */
 const windowLines = computed<{ key: string; text: string; isCurrent: boolean; isEdge: boolean }[]>(
   () => {
     const lines = media.parsedLyric;
@@ -164,7 +192,9 @@ const windowLines = computed<{ key: string; text: string; isCurrent: boolean; is
                   <button
                     v-if="isArtistLinkable(artist)"
                     type="button"
-                    class="truncate text-sm leading-5 text-cover/65 transition-colors active:text-cover"
+                    role="link"
+                    data-player-artist
+                    class="min-w-0 cursor-pointer truncate text-sm leading-5 text-cover/65 transition-colors hover:text-cover active:text-cover"
                     @click="openArtist(artist)"
                   >
                     {{ artist.name }}
@@ -190,24 +220,26 @@ const windowLines = computed<{ key: string; text: string; isCurrent: boolean; is
           <button
             type="button"
             class="relative mt-1 flex w-full shrink-0 flex-col items-center justify-center overflow-hidden text-center"
-            :style="{ height: `${lyricLineHeight * LYRIC_WINDOW_SIZE}px` }"
+            :style="{ height: `${lyricWindowHeight}px` }"
             @click="emit('open-lyric')"
           >
             <template v-if="hasLyric">
               <div
                 :key="`lyric-roll-${currentIndex}`"
-                class="s-lyric-roll flex w-full flex-col items-center"
+                class="s-lyric-roll flex w-full min-w-0 flex-col items-center"
               >
                 <span
                   v-for="line in windowLines"
                   :key="line.key"
-                  class="flex w-full items-center justify-center truncate bg-clip-text text-transparent"
+                  class="w-full min-w-0 max-w-full bg-clip-text text-transparent"
                   :class="[
-                    line.isCurrent ? 'font-semibold' : '',
+                    line.isCurrent
+                      ? 'line-clamp-2 whitespace-pre-wrap break-words font-semibold'
+                      : 'block truncate',
                     line.isEdge ? 'opacity-45 blur-[2px]' : '',
                   ]"
                   :style="{
-                    height: `${lyricLineHeight}px`,
+                    minHeight: `${lyricLineHeight}px`,
                     lineHeight: `${lyricLineHeight}px`,
                     fontSize: `${line.isCurrent ? lyricFontSize : lyricFontSize - 1}px`,
                     backgroundImage: line.isCurrent

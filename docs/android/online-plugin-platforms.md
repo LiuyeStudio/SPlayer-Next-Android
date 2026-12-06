@@ -96,7 +96,7 @@ kugou   → "kugou" → "kg"
 - **搜索只有歌曲**：专辑 / 歌手 / 歌单搜索依赖官方接口，插件协议只有 `musicSearch`，因此返回 404
 - **封面强制 https**：渲染层跑在 `https://localhost`，插件的 `http://` 封面会被当混合内容拦掉，适配层统一升级为 `https://`
 - **插件返回质量不可控**：直链音质由插件决定，`320k` 只是请求档位；插件未给出 `format` / `size` 时 `song_url` 包装成 mp3 形态
-- `clearSession` 对这两个平台不做任何事：provider 只映射 `search` 与取址，`user_detail` / `login_*` 一律 404，插件平台在 Android 上没有可清理的本地会话；`openLoginWeb` / `setCookie` 直接返回不支持
+- `clearSession` 对这两个平台清掉持久罐里对应域名（`qq.com` / `kugou.com`）的 cookie：provider 没有账号接口，`user_detail` / `login_*` 一律 404，界面走不到退出流程，但插件发请求同样带 `useCookies`，jar 里可能已经存下插件返回的设备类 cookie，退出登录时一并清掉才不会让下一次登录沿用旧设备会话；`openLoginWeb` / `setCookie` 直接返回不支持
 
 ## 相关文件
 

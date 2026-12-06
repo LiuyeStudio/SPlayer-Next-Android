@@ -10,6 +10,7 @@
  */
 
 import type { Track } from "@shared/types/player";
+import type { PlayEventInput } from "@shared/types/stats";
 import { useMediaStore } from "@/stores/media";
 import { useStatusStore } from "@/stores/status";
 
@@ -53,6 +54,22 @@ const finalize = (): void => {
   session = null;
   if (listenedMs < MIN_RECORD_MS) return;
   window.api.stats.recordPlay({ track, startedAt, listenedMs });
+};
+
+/**
+ * 读取进行中会话的当前进度，不改变会话状态
+ *
+ * 会话要等切歌或退出才落库，统计页打开时靠这份快照显示正在播的这一首
+ * @returns 已达记录门槛时返回会话快照，否则返回 null
+ */
+export const peekLivePlay = (): PlayEventInput | null => {
+  if (!session) return null;
+  const listenedMs =
+    session.playingSince === null
+      ? session.listenedMs
+      : session.listenedMs + (Date.now() - session.playingSince);
+  if (listenedMs < MIN_RECORD_MS) return null;
+  return { track: session.track, startedAt: session.startedAt, listenedMs };
 };
 
 /**

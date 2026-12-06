@@ -33,12 +33,12 @@ Android 版沿用桌面渲染层，桌面全屏播放页在手机上会把封面
 
 ## 封面页
 
-自上而下：顶栏安全区占位 → 封面 → 曲名/歌手 → 2 行歌词预览 → 进度 → 操作区。左右内边距统一 20（`px-5`），区块间距 16 / 12，底部安全区外加 12。
+自上而下：顶栏安全区占位 → 封面 → 曲名/歌手 → 3 行歌词预览 → 进度 → 控制 → 功能。左右内边距统一 20（`px-5`），区块间距 16 / 12，底部安全区外加 12。
 
 - 顶栏占位 `calc(env(safe-area-inset-top) + 3.5rem)`，与 `PlayerTopBar` 的 `min-h-14` 对齐
 - 封面：`min(46vh, 78vw)` 正方形，`rounded-2xl`，居中；窗口高度小于 640px 时收紧为 `min(40vh, 70vw)`
 - 曲名 `SMarquee fit`（单行滚动），歌手按 `/` 分隔并可点击跳转（非本来源需有真实 id）
-- 歌词预览固定 `h-13`（52px）两行：当前行 `text-cover` + 下一行 `text-cover/40`，`truncate` 不做滚动；当前行索引由 `findLyricIndex(parsedLyric, position + lyricOffsetMs)` 得到，无歌词时显示「暂无歌词 / 歌词加载中」。不使用 `PlayerBarLyric`，因为它依赖 `media.lyricIndex`，而该字段目前没有写入方
+- 歌词预览固定中间 3 行：窗口高度 `lyricLineHeight * (3 + CURRENT_MAX_LINES - 1)`（当前行未折行时 3 行，折行时多留 1 行），当前行 `text-cover` + `line-clamp-2`，上下两行 `block truncate` 并套 `opacity-45 blur-[2px]`；当前行索引由 `findLyricIndex(parsedLyric, position + lyricOffsetMs)` 得到，无歌词时显示「暂无歌词 / 歌词加载中」。不使用 `PlayerBarLyric`，因为它依赖 `media.lyricIndex`，而该字段目前没有写入方
 - 进度与操作区不在页面内，统一由 `MobileLayout` 末尾的 `MobileControls` 提供（见下节），封面页只负责封面、曲目与歌词预览
 - 队列抽屉由 `MobileLayout` 渲染 `QueuePanel`（窄屏 `Teleport` 到 `body` 的底部抽屉），因此 Toolbar 的队列按钮在移动端仍有效
 
@@ -46,23 +46,25 @@ Android 版沿用桌面渲染层，桌面全屏播放页在手机上会把封面
 
 ## 底部控制条
 
-`MobileControls.vue` 是歌词页与封面页共用的唯一控制条，翻页时完全静止，包含两行：
+`MobileControls.vue` 是歌词页与封面页共用的唯一控制条，翻页时完全静止，自上而下三行：
 
-- 进度行：`useTimeFormat` 的两个时间（点击切换显示格式）+ `SSlider`（`step=100`，拖放结束经 `snapToNearestLyric` 后 `seek`），加 `data-pager-ignore` 让手势不触发翻页
-- 按钮行：`grid grid-cols-[1fr_auto_1fr] items-center`，左格里是收藏（`useFavorite`，不可收藏时留 36px 占位，`justify-self-start`），中间格是 `PlayerControls compact`（洗牌 30 / 上一首 32 / 播放 44 / 下一首 32 / 循环 30，对称，因此播放键落在行的几何中心），右格是 `Toolbar cover compact`（队列 36 + 更多 36，`justify-self-end`）
-- 三方列宽相等（各 `1fr`），所以**播放键始终居中**：实测 393dp 与 360dp 宽度下播放键中心与行中心偏差均为 0；窄屏列间距为 0，避免两侧内容把中间挤偏
-- `Toolbar` 的 `compact` 模式隐藏音质胶囊与音量气泡、按钮固定 36px，保证底部只出现图标；音效、倍速、AB 循环、自动关闭仍从「更多」进入
+- 进度行（`data-mobile-progress`）：`useTimeFormat` 的两个时间（点击切换显示格式）+ `SSlider`（`step=100`，拖放结束经 `snapToNearestLyric` 后 `seek`），加 `data-pager-ignore` 让手势不触发翻页；时间宽度、字号、拇指与视觉与三行改造前完全一致
+- 控制行（`data-mobile-controls`，`min-h-16` = 64px）：`grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center`。左格播放顺序按钮 44px（`cyclePlayMode()` 单键三态，图标随 `repeatMode` / `shuffleMode` 变化，FM 与心动模式下改为对应动作，`justify-self-start`）；中格 `PlayerControls large`（上一首 48 / 播放 56 / 下一首 48，`gap-3`，图标按按钮尺寸一半自动放大，`justify-self-center`）；右格播放列表按钮 44px（开关 `status.fullQueueOpen`，抽屉由 `MobileLayout` 渲染，`justify-self-end`）
+- 功能行（`data-mobile-actions`，`min-h-12` = 48px，`justify-evenly`）：评论（`status.showComments(track)`）、收藏（`useFavorite`，不可收藏时隐藏）、桌面歌词（`window.api.window.toggleDesktopLyric()`）与 `Toolbar cover compact` 的「更多」，尺寸沿用 38px
+- 两侧 `1fr` 等宽、中间 `auto`，且 `PlayerControls` 内部 prev / play / next 左右对称（48 + 56 + 48，两侧内距与间距相同），因此**播放键中心恒等于控制行中心，也就是屏幕水平中心**，与两侧按钮内容多少无关
+- `Toolbar` 的 `compact` 模式隐藏音质胶囊与音量气泡，并新增可选 `size`（显式像素）、`showQueue`、`extraItems`：功能行传 `size=38`、`showQueue=false`（队列按钮挪到控制行），`extraItems` 追加「播放设置 / 歌词设置」，顶栏因此不再需要三点按钮，同页只有一个「更多」入口
+- 音效、倍速、AB 循环、自动关闭仍从「更多」进入
 - 窄屏按钮统一 `white-space: nowrap`（`mobile.css`），空间不足时截断而不是换行撑破按钮高度
 
 ## 尺寸预算
 
-| 尺寸              | 内容                                                                                                                |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------- |
-| 390×844（竖屏）   | 顶栏 80 + 封面 304 + 曲目 44 + 预览 52 + 进度 24 + 操作区 44 + 底部 36 ≈ 584，余量由 `justify-between` 吸收，不裁切 |
-| 390×640（矮竖屏） | 封面收紧到 256，总计 ≈ 536，余 104                                                                                  |
-| 640×360（横屏）   | 右列 56 + 44 + 52 + 24 + 44 + 间距 ≈ 240，左列封面 165.6，均小于 360 / 640                                          |
+| 尺寸              | 内容                                                                                                                             |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| 393×852（竖屏）   | 顶栏 80 + 封面 304 + 曲目 44 + 预览 136（4 行 × 34）+ 底部三行 188（进度 24 + 8 + 控制 64 + 8 + 功能 48 + 底部 36）≈ 752，余 100 |
+| 393×640（矮竖屏） | 封面收紧到 256，预览仍 136：总计 ≈ 704，超出部分被 Pager 的 `overflow-hidden` 裁掉（封面下缘先被裁），三行控制条尺寸不变         |
+| 640×360（横屏）   | `max-height: 600px` 走左右分栏，右列 曲目 44 + 预览 136 + 底部三行 188 ≈ 368，左列封面 165.6                                     |
 
-操作区宽度：收藏 36 + `PlayerControls` 172 + `Toolbar`（队列 + 更多，各 36）74 ≈ 282，小于 390 与 360 宽度下的可用宽度（350 / 320）；360dp 下中间格两侧各 74，正好容纳右侧 74，播放键仍居中。
+功能行宽度：393dp 下可用宽 393 - 40（`px-5`）= 353，最多 5 个 38px 按钮（评论 + 收藏 + 桌面歌词 + FM + 更多）合计 190，`Toolbar` 内部 `gap-0.5` 再加 2；行内没有固定 `gap`，剩余空间由 `justify-evenly` 均分，**360dp（可用 320）与 393dp 都不会溢出、不换行**。
 
 ## 验证
 
@@ -77,7 +79,7 @@ corepack pnpm exec eslint "src/components/player/**/*.vue"
 ## 已知取舍
 
 - `PlayerControls` 内部按钮固定 `type="primary"`，在封面主题下是主色图标而非 `text-cover`，若视觉验收要求统一需改动该组件（不在本次允许范围）
-- 顶栏右侧「更多」只提供「播放设置 / 歌词设置」两个入口，音效、倍速、AB 循环仍从底部 `Toolbar` 的更多菜单进入，避免同一页面挂载两份对话框
+- 顶栏右侧不再渲染三点按钮，只留 44px 空占位：`PlayerTopBar` 的 `#right` 插槽没有内容时会回落到默认的布局切换与窗口按钮，移动端这两种入口都没有意义；「播放设置 / 歌词设置」并入底部功能行「更多」菜单（`side="top" align="end"`），一页只有一个「更多」入口，代价是设置入口从顶栏挪到了第三行右端
 - 封面尺寸在矮窗与横屏下偏离 `min(46vh, 78vw)`，是为满足「不重叠、不裁切」而做的收缩
 
 ## 桌面歌词浮窗

@@ -9,7 +9,10 @@ const asDouble = process.argv.includes("--double");
 
 const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
 const page = targets.find((t) => t.type === "page");
-const ws = new WebSocket(page.webSocketDebuggerUrl, { perMessageDeflate: false, maxPayload: 64 * 1024 * 1024 });
+const ws = new WebSocket(page.webSocketDebuggerUrl, {
+  perMessageDeflate: false,
+  maxPayload: 64 * 1024 * 1024,
+});
 await new Promise((res, rej) => {
   ws.once("open", res);
   ws.once("error", rej);

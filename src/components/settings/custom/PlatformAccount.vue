@@ -346,4 +346,10 @@ const handleQrSuccess = async (): Promise<void> => {
         <SButton variant="tertiary" :disabled="cookieSubmitting" @click="close">
           {{ t("common.cancel") }}
         </SButton>
-        <SBut
+        <SButton type="primary" :loading="cookieSubmitting" @click="handleManualCookieSubmit">
+          {{ t("common.confirm") }}
+        </SButton>
+      </template>
+    </SDialog>
+  </div>
+</template>

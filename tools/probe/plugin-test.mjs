@@ -98,7 +98,12 @@ for (const sample of SAMPLES) {
   try {
     results.push(await installSample(sample));
   } catch (error) {
-    results.push({ name: sample[1], ok: false, stage: "exception", detail: String(error?.message ?? error) });
+    results.push({
+      name: sample[1],
+      ok: false,
+      stage: "exception",
+      detail: String(error?.message ?? error),
+    });
   }
 }
 

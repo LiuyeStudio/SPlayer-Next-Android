@@ -4,15 +4,26 @@ import { useMediaStore } from "@/stores/media";
 import { resolvePlayMode } from "@/core/player/playMode";
 import * as player from "@/core/player";
 
-withDefaults(
+const props = withDefaults(
   defineProps<{
     /** 紧凑模式 */
     compact?: boolean;
     /** 是否渲染播放模式按钮，移动端控制条把它放在右列 */
     showMode?: boolean;
+    /** 放大模式：全屏播放页底部控制行用更大的拇指命中区域 */
+    large?: boolean;
   }>(),
-  { compact: false, showMode: true },
+  { compact: false, showMode: true, large: false },
 );
+
+/** 上一首与下一首尺寸，放大模式给到 48 保证单手命中 */
+const sideSize = computed(() => (props.large ? 48 : props.compact ? 32 : 38));
+/** 播放键尺寸，放大模式 56 */
+const playSize = computed(() => (props.large ? 56 : 44));
+/** 模式键尺寸，随两侧按钮同比放大 */
+const modeSize = computed(() => (props.large ? 40 : props.compact ? 30 : 38));
+/** 行间距，放大模式拉开三键避免误触 */
+const gapClass = computed(() => (props.large ? "gap-3" : props.compact ? "gap-0" : "gap-2.5"));
 
 const { t } = useI18n();
 const status = useStatusStore();
@@ -33,14 +44,14 @@ const modeLabel = computed(() => {
 </script>
 
 <template>
-  <div class="flex items-center" :class="compact ? 'gap-0' : 'gap-2.5'">
+  <div class="flex items-center" :class="gapClass">
     <SButton
       class="will-change-transform"
       type="primary"
       variant="ghost"
       circle
       ripple
-      :size="compact ? 32 : 38"
+      :size="sideSize"
       :disabled="!hasTrack || fmMode"
       @click="player.prevTrack()"
     >
@@ -52,7 +63,7 @@ const modeLabel = computed(() => {
       circle
       ripple
       :class="[compact ? 'mx-0.5' : 'mx-1', 'will-change-transform']"
-      :size="44"
+      :size="playSize"
       :loading="isLoading"
       :disabled="!hasTrack && !isLoading"
       @click="player.togglePlay()"
@@ -70,7 +81,7 @@ const modeLabel = computed(() => {
       variant="ghost"
       circle
       ripple
-      :size="compact ? 32 : 38"
+      :size="sideSize"
       :disabled="!hasTrack"
       @click="player.nextTrack()"
     >
@@ -83,7 +94,7 @@ const modeLabel = computed(() => {
       variant="ghost"
       circle
       ripple
-      :size="compact ? 30 : 38"
+      :size="modeSize"
       :disabled="fmMode"
       :title="modeLabel"
       :aria-label="modeLabel"

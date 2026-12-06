@@ -59,6 +59,8 @@ let state: StatsFile | null = null;
 let loading: Promise<StatsFile> | null = null;
 /** 落盘防抖句柄 */
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
+/** 进行中的播放会话快照，只并入读取结果，不落盘 */
+let livePlay: PlayRecord | null = null;
 
 /**
  * 空统计结构
@@ -114,6 +116,26 @@ window.addEventListener("pagehide", () => {
   }
   flush();
 });
+
+/**
+ * 更新进行中的播放会话
+ *
+ * 播放会话要等结算才写入统计，进行中的一首借这份快照出现在读取结果里，因此刚播的歌不会显示为 0
+ * @param record - 会话快照，null 表示当前没有进行中的播放
+ */
+export const setLivePlay = (record: PlayEventInput | null): void => {
+  livePlay = record
+    ? { track: record.track, startedAt: record.startedAt, listenedMs: record.listenedMs }
+    : null;
+};
+
+/**
+ * 取参与聚合的播放记录，含进行中的会话
+ * @param current - 已装载的统计状态
+ * @returns 已落盘记录加上进行中的会话
+ */
+const playsOf = (current: StatsFile): PlayRecord[] =>
+  livePlay ? [...current.plays, livePlay] : current.plays;
 
 /**
  * 生成曲目聚合键
@@ -239,6 +261,7 @@ export const recordFavorite = (event: FavoriteEventInput): void => {
  */
 export const getStatsSummary = async (): Promise<PlayStatsSummary> => {
   const current = await load();
+  const plays = playsOf(current);
   const now = Date.now();
   const todayStart = startOfDay(now);
   const weekStart = startOfWeek(now);
@@ -248,7 +271,7 @@ export const getStatsSummary = async (): Promise<PlayStatsSummary> => {
   let lastWeekListenedMs = 0;
   let weekPlayCount = 0;
   const days = new Set<string>();
-  for (const play of current.plays) {
+  for (const play of plays) {
     days.add(dayKey(play.startedAt));
     if (play.startedAt >= todayStart) todayListenedMs += play.listenedMs;
     if (play.startedAt >= weekStart) {
@@ -271,9 +294,9 @@ export const getStatsSummary = async (): Promise<PlayStatsSummary> => {
     todayListenedMs,
     weekListenedMs,
     lastWeekListenedMs,
-    totalListenedMs: current.totals.listenedMs,
+    totalListenedMs: current.totals.listenedMs + (livePlay?.listenedMs ?? 0),
     weekPlayCount,
-    totalPlayCount: current.totals.playCount,
+    totalPlayCount: current.totals.playCount + (livePlay ? 1 : 0),
     weekFavoriteAdds,
     streakDays,
   };
@@ -286,7 +309,7 @@ export const getStatsSummary = async (): Promise<PlayStatsSummary> => {
  */
 export const getTopTracks = async (limit: number): Promise<TopTrack[]> => {
   const current = await load();
-  return [...groupByTrack(current.plays).values()]
+  return [...groupByTrack(playsOf(current)).values()]
     .sort((a, b) => b.count - a.count)
     .slice(0, limit)
     .map((entry) => ({ track: entry.track, playCount: entry.count }));
@@ -299,7 +322,7 @@ export const getTopTracks = async (limit: number): Promise<TopTrack[]> => {
  */
 export const getRecentTracks = async (limit: number): Promise<Track[]> => {
   const current = await load();
-  return [...groupByTrack(current.plays).values()]
+  return [...groupByTrack(playsOf(current)).values()]
     .sort((a, b) => b.at - a.at)
     .slice(0, limit)
     .map((entry) => entry.track);
@@ -313,7 +336,7 @@ export const getRecentTracks = async (limit: number): Promise<Track[]> => {
 export const getPlayHistoryDaily = async (days: number): Promise<DailyPlayStats[]> => {
   const current = await load();
   const counts = new Map<string, number>();
-  for (const play of current.plays) {
+  for (const play of playsOf(current)) {
     const key = dayKey(play.startedAt);
     counts.set(key, (counts.get(key) ?? 0) + 1);
   }
@@ -335,7 +358,7 @@ export const getPlayHistoryDaily = async (days: number): Promise<DailyPlayStats[
 export const getPlayHistoryHourly = async (): Promise<HourlyPlayStats[]> => {
   const current = await load();
   const counts = new Array<number>(24).fill(0);
-  for (const play of current.plays) {
+  for (const play of playsOf(current)) {
     const hour = new Date(play.startedAt).getHours();
     counts[hour] += 1;
   }
@@ -349,7 +372,7 @@ export const getPlayHistoryHourly = async (): Promise<HourlyPlayStats[]> => {
  */
 export const getTopAlbums = async (limit: number): Promise<TopAlbum[]> => {
   const current = await load();
-  const entries = [...groupByTrack(current.plays).values()];
+  const entries = [...groupByTrack(playsOf(current)).values()];
   return [...groupByName(entries, (track) => track.album?.name ?? null).values()]
     .sort((a, b) => b.count - a.count)
     .slice(0, limit)
@@ -363,7 +386,7 @@ export const getTopAlbums = async (limit: number): Promise<TopAlbum[]> => {
  */
 export const getTopArtists = async (limit: number): Promise<TopArtist[]> => {
   const current = await load();
-  const entries = [...groupByTrack(current.plays).values()];
+  const entries = [...groupByTrack(playsOf(current)).values()];
   return [...groupByName(entries, (track) => track.artists[0]?.name ?? null).values()]
     .sort((a, b) => b.count - a.count)
     .slice(0, limit)

@@ -6,6 +6,7 @@ import { usePlaybackTime } from "@/composables/usePlaybackTime";
 import { useResponsiveLayout } from "@/composables/useResponsiveLayout";
 import { getCurrentTime } from "@/services/playback";
 import Lyrics from "@/components/player/Lyrics/index.vue";
+import { buildCompactFontSizeCss } from "@/utils/lyric/fontSize";
 import * as player from "@/core/player";
 import { useFullPlayer } from "../context";
 
@@ -98,13 +99,13 @@ const handleLyricSeek = async (timeMs: number): Promise<void> => {
 
 /**
  * 窄屏按视口宽度收敛字号，避免长句在手机上折行过多
- * 上限取 6vw（约 24px），比桌面端小一档，长句才有足够宽度换行
+ * 上限取 7vw（393dp 约 27px），与封面页歌词预览的上限对调后整体放大一档
  */
 const lyricFontSize = computed(() => {
   const base = settings.lyric.adaptiveFontSize
     ? `calc(${settings.lyric.fontSize} / 1080 * 100vh)`
     : `${settings.lyric.fontSize}px`;
-  return isCompact.value ? `clamp(18px, ${base}, 6vw)` : base;
+  return isCompact.value ? buildCompactFontSizeCss(base) : base;
 });
 
 const lyricSubFontSize = computed(() => {

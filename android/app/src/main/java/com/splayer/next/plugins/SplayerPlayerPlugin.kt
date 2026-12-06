@@ -1,6 +1,7 @@
 package com.splayer.next.plugins
 
 import android.Manifest
+import android.app.ActivityManager
 import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
@@ -346,6 +347,8 @@ class SplayerPlaybackService : MediaSessionService() {
         val exo = ExoPlayer.Builder(this).build()
         exo.setAudioAttributes(attributes, true)
         exo.setHandleAudioBecomingNoisy(true)
+        // 息屏后 CPU 与网络会被系统挂起，缓冲耗尽就会断流；清单已声明 WAKE_LOCK，这里让播放期间持有唤醒锁
+        exo.setWakeMode(C.WAKE_MODE_NETWORK)
         exo.addListener(playerListener)
         player = exo
 
@@ -371,6 +374,18 @@ class SplayerPlaybackService : MediaSessionService() {
             ),
         )
         addSession(mediaSession)
+        // Android 12+ 禁止后台应用重新进入前台服务，Media3 遇到该异常默认静默吞掉；
+        // 接一份日志，真机复现时能直接从 logcat 判断后台播放是否被系统拦下
+        setListener(
+            object : MediaSessionService.Listener {
+                override fun onForegroundServiceStartNotAllowedException() {
+                    Log.w(
+                        "SplayerPlaybackService",
+                        "系统拒绝重新进入前台服务，后台播放可能随时被回收",
+                    )
+                }
+            },
+        )
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
@@ -635,7 +650,31 @@ class SplayerPlaybackService : MediaSessionService() {
     private fun refreshNotificationNow() {
         val active = session ?: return
         if (!isSessionAdded(active)) return
+        // 后台重绘时 Media3 会先按当前状态决定是否保留前台服务，若这时不在播放就退出前台态；
+        // 而 Android 12+ 不允许后台应用再提升回前台服务，服务退化成普通后台进程后会被系统回收
+        if (!isActivityVisible() && !hasOngoingPlayback()) return
         runCatching { onUpdateNotificationAsync(active, false) }
+    }
+
+    /**
+     * 判断应用界面当前是否在前台
+     * @returns 进程处于前台优先级时为 true，只有前台服务在跑时返回 false
+     */
+    private fun isActivityVisible(): Boolean {
+        val info = ActivityManager.RunningAppProcessInfo()
+        ActivityManager.getMyMemoryState(info)
+        return info.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+    }
+
+    /**
+     * 判断播放器是否处于需要保持前台服务的状态
+     * @returns 已请求播放且处于就绪或缓冲中时为 true
+     */
+    private fun hasOngoingPlayback(): Boolean {
+        val exo = player ?: return false
+        if (!exo.playWhenReady) return false
+        val state = exo.playbackState
+        return state == Player.STATE_BUFFERING || state == Player.STATE_READY
     }
 
     /**

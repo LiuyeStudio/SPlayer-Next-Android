@@ -298,7 +298,10 @@ export const assignLabels = (
  * @param tabs - 已生成的 tab
  * @returns 占位 tab，无需占位时为 null
  */
-const placeholderOf = (input: BuildPlatformTabsInput, tabs: readonly PlatformTab[]): PlatformTab | null => {
+const placeholderOf = (
+  input: BuildPlatformTabsInput,
+  tabs: readonly { key: string }[],
+): PlatformTab | null => {
   const selection = input.selection;
   if (!selection) return null;
   const key = pluginTabKey(selection.source);
@@ -327,6 +330,8 @@ const placeholderOf = (input: BuildPlatformTabsInput, tabs: readonly PlatformTab
 
 /**
  * 组装平台 tab：内置平台在前，插件聚合平台在后，别名全局唯一
+ *
+ * 内置平台简写作为已占用别名参与去重，插件平台与之冲突时改用插件名首字母
  * @param input - 内置平台、插件与音源快照
  * @returns 平铺后的平台 tab，至少含内置平台或插件平台之一
  */
@@ -335,28 +340,28 @@ export const buildPlatformTabs = (input: BuildPlatformTabsInput): PlatformTab[] 
   const usableOf = (group: PluginGroup): boolean =>
     group.entries.some((entry) => isEntryUsable(entry, input));
 
+  // 只有真能出结果的插件平台才顶替内置平台，否则内置平台留着仍可用
   const covered = new Set<Platform>();
   for (const group of groups) {
     if (group.platform && usableOf(group)) covered.add(group.platform);
   }
 
-  const tabs: PlatformTab[] = [];
-  const candidates: string[][] = [];
-  for (const tab of input.builtin) {
-    if (covered.has(tab.platform)) continue;
-    tabs.push({
+  const builtin: PlatformTab[] = input.builtin
+    .filter((tab) => !covered.has(tab.platform))
+    .map((tab) => ({
       key: tab.key,
       label: tab.label,
       title: tab.title,
       platform: tab.platform,
       usable: true,
-    });
-    candidates.push([tab.label]);
-  }
+    }));
+  const used = builtin.map((tab) => tab.label);
 
+  const pluginTabs: PlatformTab[] = [];
+  const candidates: string[][] = [];
   for (const group of groups) {
     const usable = usableOf(group);
-    tabs.push({
+    pluginTabs.push({
       key: group.key,
       label: "",
       title: group.entries.map((entry) => entry.title).join(" / "),
@@ -367,15 +372,15 @@ export const buildPlatformTabs = (input: BuildPlatformTabsInput): PlatformTab[] 
     candidates.push(groupLabelCandidates(group));
   }
 
-  const placeholder = placeholderOf(input, tabs);
-  if (placeholder) {
-    tabs.push(placeholder);
-    candidates.push([resolveAlias({ source: placeholder.entries?.[0]?.source ?? "" })]);
-  }
+  const placeholder = placeholderOf(input, [...builtin, ...pluginTabs]);
+  if (placeholder) candidates.push([resolveAlias({ source: input.selection?.source ?? "" })]);
 
-  const used = input.builtin.filter((tab) => !covered.has(tab.platform)).map((tab) => tab.label);
   const labels = assignLabels(candidates, used);
-  return tabs.map((tab, index) => ({ ...tab, label: labels[index] ?? tab.label }));
+  const labelled = [...pluginTabs, ...(placeholder ? [placeholder] : [])].map((tab, index) => ({
+    ...tab,
+    label: labels[index] ?? UNKNOWN_LABEL,
+  }));
+  return [...builtin, ...labelled];
 };
 
 /**

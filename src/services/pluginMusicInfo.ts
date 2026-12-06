@@ -118,11 +118,12 @@ export const flattenPluginOrigin = (
   origin: MusicSearchCandidate | undefined,
 ): Record<string, unknown> => {
   if (!origin) return {};
-  const extra =
-    origin.extra && typeof origin.extra === "object"
-      ? (origin.extra as Record<string, unknown>)
-      : {};
-  return { ...extra, ...origin };
+  // 老版本候选把原始字段包在 extra 里，展开后不能把这个壳继续往下传
+  const { extra, ...rest } = origin as MusicSearchCandidate & {
+    extra?: Record<string, unknown>;
+  };
+  const nested = extra && typeof extra === "object" ? extra : {};
+  return { ...nested, ...rest };
 };
 
 /**

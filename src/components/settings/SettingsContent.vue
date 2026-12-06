@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { settingsSchema } from "@/settings/schema";
 import PageTitleBar from "@/components/layout/PageTitleBar.vue";
+import { isSettingsEnteredDirectly, resolveSettingsBack } from "./back-target";
 import { useSettingsDialog } from "@/settings/useSettingsDialog";
 import { useSettingsStore } from "@/stores/settings";
 import { useResponsiveLayout } from "@/composables/useResponsiveLayout";
@@ -8,8 +9,8 @@ import { openExternal } from "@/utils/url";
 import { detectPlatform } from "@/platform/detect";
 import { REPO_URL, REPO_NAME, APP_VERSION, IS_APPX } from "@/utils/config";
 
-defineProps<{
-  /** 分类列表页的返回动作，由承载页面传入，缺省时不显示返回按钮 */
+const props = defineProps<{
+  /** 分类列表页的返回动作，由承载页面传入，缺省时回退历史 */
   backHandler?: () => void;
 }>();
 
@@ -35,6 +36,8 @@ const isSearchActive = ref(false);
 const mobileDetailOpen = ref(
   Boolean(initialHighlight.value) || typeof route.query.category === "string",
 );
+/** 本次进入设置是否为外部直达某个分类，只由入口决定，页内切换分类不会重置 */
+const enteredDirectly = isSettingsEnteredDirectly(route.query);
 
 // 同一页面内切换分类链接时只变查询参数，需要同步到当前选中的分类
 watch(
@@ -91,6 +94,28 @@ const backToCategories = (): void => {
     delete query.category;
     void router.replace({ query });
   }
+};
+
+/**
+ * 窄屏返回按钮：详情页按入口方式收起或离开设置，分类列表页直接离开设置
+ * @returns 无返回值，导航在内部完成
+ */
+const onBack = (): void => {
+  const target = resolveSettingsBack({
+    detailOpen: mobileDetailOpen.value,
+    enteredDirectly,
+    hasHistory: Boolean(window.history.state?.back),
+  });
+  if (target === "categories") {
+    backToCategories();
+    return;
+  }
+  if (!mobileDetailOpen.value && props.backHandler) {
+    props.backHandler();
+    return;
+  }
+  if (target === "history") router.back();
+  else void router.push("/");
 };
 
 /**
@@ -200,7 +225,8 @@ onMounted(() => {
           :title="
             mobileDetailOpen && activeId ? t(`settings.group.${activeId}`) : t('settings.title')
           "
-          :back-handler="mobileDetailOpen ? backToCategories : backHandler"
+          :prefer-history="false"
+          :back-handler="onBack"
         />
         <SettingsSearch
           class="mt-2"
@@ -209,12 +235,11 @@ onMounted(() => {
         />
       </div>
 
-      <!-- 分类列表 -->
+      <!-- 分类列表：分类与详情共用同一个历史条目，按链接渲染会多压一条记录，返回按钮就回不到分类列表 -->
       <div v-if="!mobileDetailOpen" class="flex-1 min-h-0 overflow-y-auto px-3 py-3">
         <SettingsMenu
           :categories="categories"
           :active-id="mobileDetailOpen ? '' : activeId"
-          :link-base="settingsLinkBase"
           @select="onCategorySelect"
         />
         <div class="mt-4 px-2 flex items-center gap-1">

@@ -8,7 +8,10 @@ if (!page) {
   process.exit(1);
 }
 const WebSocket = (await import("ws")).default;
-const ws = new WebSocket(page.webSocketDebuggerUrl, { perMessageDeflate: false, maxPayload: 8 * 1024 * 1024 });
+const ws = new WebSocket(page.webSocketDebuggerUrl, {
+  perMessageDeflate: false,
+  maxPayload: 8 * 1024 * 1024,
+});
 await new Promise((res, rej) => {
   ws.once("open", res);
   ws.once("error", rej);
@@ -42,7 +45,7 @@ const expr = `(() => {
       cx: Math.round(r.x + r.width / 2),
     };
   });
-  const play = items.find((it) => it.w >= 42) || null;
+  const play = items.reduce((best, it) => (it.w > best.w ? it : best), items[0]) || null;
   return {
     width: window.innerWidth,
     center,
@@ -51,6 +54,10 @@ const expr = `(() => {
     items,
   };
 })()`;
-const resp = await send("Runtime.evaluate", { expression: expr, returnByValue: true, awaitPromise: true });
+const resp = await send("Runtime.evaluate", {
+  expression: expr,
+  returnByValue: true,
+  awaitPromise: true,
+});
 console.log(JSON.stringify(resp.result?.result?.value ?? resp.result, null, 2));
 ws.close();

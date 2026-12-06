@@ -89,4 +89,7 @@ export const logoutQQMusic = async (): Promise<void> => {
  * 手动设置 QM Cookie
  * @param cookieString Cookie 字符串
  */
-expo
+export const setQQMusicCookie = async (cookieString: string): Promise<boolean> => {
+  const res = await window.api.apis.setCookie("qqmusic", cookieString);
+  return res.ok;
+};

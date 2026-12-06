@@ -52,6 +52,7 @@ const EVENT_NAMES = {
   request: "request",
   inited: "inited",
   updateAlert: "updateAlert",
+  showConfigView: "showConfigView",
 } as const;
 
 /** RSA 原始运算的分组长度，与 lx-music 的 128 字节定长对齐 */
@@ -659,6 +660,10 @@ export const buildLxShim = (deps: LxShimDeps): LxShim => {
         initedHandlers.push(handler as (payload: Record<string, unknown>) => void);
         return Promise.resolve();
       }
+      if (eventName === EVENT_NAMES.showConfigView) {
+        // 新版脚本会注册配置界面回调，宿主没有对应界面，收下即可，不能 reject
+        return Promise.resolve();
+      }
       return Promise.reject(new Error("The event is not supported: " + eventName));
     },
 
@@ -698,6 +703,10 @@ export const buildLxShim = (deps: LxShimDeps): LxShim => {
         });
         return Promise.resolve();
       }
+      if (eventName === EVENT_NAMES.showConfigView) {
+        // 脚本想弹出自己的配置界面，宿主暂无该界面，静默接受避免脚本收到未处理拒绝
+        return Promise.resolve();
+      }
       return Promise.reject(new Error("The event is not supported: " + eventName));
     },
 
@@ -732,3 +741,59 @@ export const buildLxShim = (deps: LxShimDeps): LxShim => {
       }),
     );
     // 只回传 url，避免脚本结果里的闭包或 Proxy 在 postMessage 结构化克隆时抛错
+    if (typeof raw === "string" && raw.length > 0) return { url: raw };
+    if (raw && typeof raw === "object") {
+      const url = (raw as Record<string, unknown>).url;
+      if (typeof url === "string" && url.length > 0) return { url };
+    }
+    throw lxError(PluginErrorCodes.HANDLER_ERROR, "lx plugin returned invalid musicUrl result");
+  });
+
+  // 声明了 musicSearch 的音源同样走脚本的 request 处理器，脚本不用另写搜索接口
+  deps.handlers.set("musicSearch", async (params: unknown): Promise<unknown> => {
+    if (!requestHandler) {
+      throw lxError(PluginErrorCodes.NOT_READY, "lx plugin has not registered the request handler");
+    }
+    const request = (params ?? {}) as {
+      source?: string;
+      keyword?: string;
+      page?: number;
+      limit?: number;
+    };
+    const limit = request.limit ?? 20;
+    const raw = await Promise.resolve(
+      requestHandler({
+        source: request.source ?? "",
+        action: "musicSearch",
+        info: {
+          keyword: request.keyword ?? "",
+          page: request.page ?? 1,
+          pagesize: limit,
+          limit,
+        },
+      }),
+    );
+    if (raw === undefined || raw === null) {
+      throw lxError(
+        PluginErrorCodes.HANDLER_ERROR,
+        "lx plugin returned invalid musicSearch result",
+      );
+    }
+    const { entries, total } = pickSearchEntries(raw);
+    const list = entries.map(toSearchCandidate).filter((item) => item !== null);
+    if (list.length === 0) return { list: [], total: total ?? 0, hasMore: false };
+    return {
+      list,
+      total: total ?? (request.page ?? 1) * limit - limit + list.length,
+      hasMore: total === undefined ? entries.length >= limit : (request.page ?? 1) * limit < total,
+    };
+  });
+
+  return {
+    lx: lxApi,
+    notifyInited: (): void => {
+      if (initedNotified) return;
+      notifyScriptInited({});
+    },
+  };
+};

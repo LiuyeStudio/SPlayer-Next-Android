@@ -15,7 +15,10 @@ if (!page) {
   process.exit(1);
 }
 
-const ws = new WebSocket(page.webSocketDebuggerUrl, { perMessageDeflate: false, maxPayload: 64 * 1024 * 1024 });
+const ws = new WebSocket(page.webSocketDebuggerUrl, {
+  perMessageDeflate: false,
+  maxPayload: 64 * 1024 * 1024,
+});
 await new Promise((res, rej) => {
   ws.once("open", res);
   ws.once("error", rej);
@@ -51,5 +54,11 @@ if (resp.result?.exceptionDetails) {
 }
 
 const value = resp.result?.result?.value;
-console.log(asJson ? JSON.stringify(value, null, 2) : typeof value === "string" ? value : JSON.stringify(value));
+console.log(
+  asJson
+    ? JSON.stringify(value, null, 2)
+    : typeof value === "string"
+      ? value
+      : JSON.stringify(value),
+);
 ws.close();

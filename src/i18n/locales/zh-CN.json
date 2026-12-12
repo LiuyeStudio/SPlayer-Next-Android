@@ -12,7 +12,7 @@
     "installNow": "立即重启安装",
     "goDownload": "前往下载页",
     "goStore": "前往商店更新",
-    "upToDate": "当前通道暂无更高版本",
+    "upToDate": "已是最新版本",
     "readyToast": "更新已就绪，可重启安装",
     "failed": "更新失败，请稍后重试",
     "installing": "正在启动安装程序"

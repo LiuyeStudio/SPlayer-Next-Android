@@ -6,6 +6,14 @@ import type { UpdateEvent, UpdateState } from "@shared/types/update";
 const mocks = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 vi.mock("@/composables/useToast", () => ({ toast: mocks }));
 vi.mock("@/i18n", () => ({ default: { global: { t: (key: string) => key } } }));
+
+const settings = vi.hoisted(() => ({
+  system: { update: { ignoredVersion: "" } },
+  setSystem: vi.fn(),
+  ensureSystemLoaded: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock("@/stores/settings", () => ({ useSettingsStore: () => settings }));
+
 const initial: UpdateState = {
   revision: 1,
   channel: "stable",
@@ -13,13 +21,15 @@ const initial: UpdateState = {
   mode: "inApp",
   meta: null,
   percent: 0,
+  bytes: 0,
+  total: 0,
   error: null,
 };
 const meta = {
   version: "2.0.0",
   releaseNotes: "",
   releaseDate: "",
-  size: 0,
+  size: 1024,
   releaseUrl: "https://github.com/SPlayer-Dev/SPlayer-Next/releases/tag/v2.0.0",
 };
 let event!: (event: UpdateEvent) => void;
@@ -34,6 +44,7 @@ let api: {
 beforeEach(() => {
   vi.resetModules();
   vi.clearAllMocks();
+  settings.system.update.ignoredVersion = "";
   setActivePinia(createPinia());
   api = {
     getState: vi.fn().mockResolvedValue(initial),
@@ -56,7 +67,7 @@ beforeEach(() => {
 });
 
 describe("更新快照与用户入口", () => {
-  it("主进程未接受下载时界面不提前显示下载中", async () => {
+  it("点下载先打开进度窗口，原生没接下时再收起", async () => {
     const { useUpdateStore } = await import("./update");
     const store = useUpdateStore();
     await flushPromises();
@@ -64,22 +75,93 @@ describe("更新快照与用户入口", () => {
       state: { ...initial, revision: 2, phase: "available", meta },
       notification: "available",
     });
+
     api.download.mockResolvedValue({ ...initial, revision: 2, phase: "available", meta });
-    store.download();
+    store.startDownload();
+    expect(store.progressOpen).toBe(true);
     expect(store.phase).toBe("available");
     await flushPromises();
     expect(store.phase).toBe("available");
+    expect(store.progressOpen).toBe(false);
   });
-  it("窗口恢复已下载快照，不重新检查且可以打开安装弹窗", async () => {
+
+  it("原生接受下载后保持进度窗口打开", async () => {
+    const { useUpdateStore } = await import("./update");
+    const store = useUpdateStore();
+    await flushPromises();
+    event({
+      state: { ...initial, revision: 2, phase: "available", meta },
+      notification: "available",
+    });
+
+    api.download.mockResolvedValue({
+      ...initial,
+      revision: 3,
+      phase: "downloading",
+      meta,
+      total: 1024,
+    });
+    store.startDownload();
+    await flushPromises();
+
+    expect(store.progressOpen).toBe(true);
+    expect(store.visible).toBe(true);
+    expect(store.phase).toBe("downloading");
+    expect(store.downloadIconVisible).toBe(true);
+  });
+
+  it("窗口恢复已下载快照，直接回到进度窗口且不重新检查", async () => {
     api.getState.mockResolvedValue({ ...initial, phase: "downloaded", percent: 100, meta });
     const { useUpdateStore } = await import("./update");
     const store = useUpdateStore();
     await flushPromises();
+
     expect(api.check).not.toHaveBeenCalled();
+    expect(store.progressOpen).toBe(true);
+    expect(store.downloadIconVisible).toBe(true);
     store.checkManually();
-    expect(store.dialogOpen).toBe(true);
     expect(store.phase).toBe("downloaded");
   });
+
+  it("关闭进度窗口不打断下载，图标仍然可见", async () => {
+    api.getState.mockResolvedValue({ ...initial, phase: "downloading", percent: 30, meta });
+    const { useUpdateStore } = await import("./update");
+    const store = useUpdateStore();
+    await flushPromises();
+
+    store.closeDialog();
+    expect(store.progressOpen).toBe(false);
+    expect(store.visible).toBe(false);
+    expect(store.downloadIconVisible).toBe(true);
+
+    store.openProgress();
+    expect(store.progressOpen).toBe(true);
+  });
+
+  it("下载完成时窗口已关闭则弹出安装提示", async () => {
+    const { useUpdateStore } = await import("./update");
+    const store = useUpdateStore();
+    await flushPromises();
+
+    event({
+      state: { ...initial, revision: 3, phase: "downloaded", percent: 100, meta },
+      notification: "downloaded",
+    });
+
+    expect(mocks.success).toHaveBeenCalledWith("update.readyToast");
+    expect(store.progressOpen).toBe(false);
+    expect(store.downloadIconVisible).toBe(true);
+  });
+
+  it("原生要求打开进度窗口时直接展开", async () => {
+    const { useUpdateStore } = await import("./update");
+    const store = useUpdateStore();
+    await flushPromises();
+
+    event({ state: { ...initial, revision: 2, phase: "downloading", meta }, openProgress: true });
+    expect(store.progressOpen).toBe(true);
+  });
+
   it("迟到快照不能覆盖新事件，通道切换清除旧弹窗", async () => {
     let finish!: (state: UpdateState) => void;
     api.getState.mockImplementationOnce(
@@ -102,8 +184,10 @@ describe("更新快照与用户入口", () => {
     expect(store.meta).toBeNull();
     expect(store.hasUpdate).toBe(false);
     expect(store.dialogOpen).toBe(false);
+    expect(store.progressOpen).toBe(false);
   });
-  it("安装失败的有效包仍可从关于页打开重试", async () => {
+
+  it("安装失败的有效包仍可在进度窗口重试", async () => {
     api.getState.mockResolvedValue({
       ...initial,
       phase: "error",
@@ -119,7 +203,8 @@ describe("更新快照与用户入口", () => {
     store.install();
     expect(api.install).toHaveBeenCalledOnce();
   });
-  it("下载失败后统一入口重新检查，不再打开旧目标", async () => {
+
+  it("下载失败时统一入口打开进度窗口就地重试", async () => {
     api.getState.mockResolvedValue({
       ...initial,
       phase: "error",
@@ -129,9 +214,13 @@ describe("更新快照与用户入口", () => {
     const { useUpdateStore } = await import("./update");
     const store = useUpdateStore();
     await flushPromises();
+    expect(store.progressOpen).toBe(true);
+    store.closeProgress();
+
     store.checkManually();
-    expect(api.check).toHaveBeenCalledWith(true);
+    expect(store.progressOpen).toBe(true);
     expect(store.dialogOpen).toBe(false);
+    expect(api.check).not.toHaveBeenCalled();
     expect(api.download).not.toHaveBeenCalled();
   });
 
@@ -144,5 +233,60 @@ describe("更新快照与用户入口", () => {
     store.checkManually();
     expect(api.openDownloadPage).toHaveBeenCalledOnce();
     expect(api.check).not.toHaveBeenCalled();
+  });
+
+  it("点忽略写入配置并关闭弹窗", async () => {
+    const { useUpdateStore } = await import("./update");
+    const store = useUpdateStore();
+    await flushPromises();
+    event({
+      state: { ...initial, revision: 2, phase: "available", meta },
+      notification: "available",
+    });
+
+    store.ignore();
+    expect(settings.setSystem).toHaveBeenCalledWith("update.ignoredVersion", "2.0.0");
+    expect(store.dialogOpen).toBe(false);
+  });
+
+  it("静默检查跳过已忽略的版本", async () => {
+    settings.system.update.ignoredVersion = "2.0.0";
+    const { useUpdateStore } = await import("./update");
+    const store = useUpdateStore();
+    await flushPromises();
+    expect(settings.ensureSystemLoaded).toHaveBeenCalledOnce();
+
+    event({
+      state: { ...initial, revision: 2, phase: "available", meta },
+      notification: "available",
+    });
+    expect(store.dialogOpen).toBe(false);
+  });
+
+  it("手动检查不受忽略记录影响", async () => {
+    settings.system.update.ignoredVersion = "2.0.0";
+    const { useUpdateStore } = await import("./update");
+    const store = useUpdateStore();
+    await flushPromises();
+
+    event({
+      state: { ...initial, revision: 2, phase: "available", meta },
+      notification: "available",
+      manual: true,
+    });
+    expect(store.dialogOpen).toBe(true);
+  });
+
+  it("更高版本无视忽略记录", async () => {
+    settings.system.update.ignoredVersion = "2.0.0";
+    const { useUpdateStore } = await import("./update");
+    const store = useUpdateStore();
+    await flushPromises();
+
+    event({
+      state: { ...initial, revision: 2, phase: "available", meta: { ...meta, version: "2.1.0" } },
+      notification: "available",
+    });
+    expect(store.dialogOpen).toBe(true);
   });
 });

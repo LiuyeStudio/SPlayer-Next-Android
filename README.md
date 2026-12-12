@@ -120,17 +120,17 @@ Download the APK matching your device architecture from [Releases](https://githu
 | `SPlayer-Next-1.2.2-x86.apk`         | x86 emulators and tablets            |
 | `SPlayer-Next-1.2.2-universal.apk`   | Every architecture, largest download |
 
-### Mainland China mirror (Lanzou Cloud)
+### Mainland China mirror (GitHub accelerators)
 
-Same packages, faster to download inside mainland China. No account required.
+The links below are forwarded by GitHub accelerator proxies; packages are identical to the Releases assets. If one prefix is unavailable, try the other or download the GitHub asset directly. The in-app updater also walks this list in order (Settings → Other → acceleration mirrors).
 
-| Package                              | Download                                 |
-| ------------------------------------ | ---------------------------------------- |
-| `SPlayer-Next-1.2.2-arm64-v8a.apk`   | <https://wwbdg.lanzouq.com/ighc34jgfmzc> |
-| `SPlayer-Next-1.2.2-armeabi-v7a.apk` | <https://wwbdg.lanzouq.com/i0ezO4jgfn1e> |
-| `SPlayer-Next-1.2.2-x86_64.apk`      | <https://wwbdg.lanzouq.com/i5byt4jgfn8b> |
-| `SPlayer-Next-1.2.2-x86.apk`         | <https://wwbdg.lanzouq.com/iuKMv4jgfn5i> |
-| `SPlayer-Next-1.2.2-universal.apk`   | <https://wwbdg.lanzouq.com/iRNPA4jgfmxa> |
+| Package                              | ghfast.top                                                                                                                          | gh-proxy.com                                                                                                                          |
+| ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `SPlayer-Next-1.2.2-arm64-v8a.apk`   | <https://ghfast.top/https://github.com/LiuyeStudio/SPlayer-Next-Mobile/releases/download/v1.2.2/SPlayer-Next-1.2.2-arm64-v8a.apk>   | <https://gh-proxy.com/https://github.com/LiuyeStudio/SPlayer-Next-Mobile/releases/download/v1.2.2/SPlayer-Next-1.2.2-arm64-v8a.apk>   |
+| `SPlayer-Next-1.2.2-armeabi-v7a.apk` | <https://ghfast.top/https://github.com/LiuyeStudio/SPlayer-Next-Mobile/releases/download/v1.2.2/SPlayer-Next-1.2.2-armeabi-v7a.apk> | <https://gh-proxy.com/https://github.com/LiuyeStudio/SPlayer-Next-Mobile/releases/download/v1.2.2/SPlayer-Next-1.2.2-armeabi-v7a.apk> |
+| `SPlayer-Next-1.2.2-x86_64.apk`      | <https://ghfast.top/https://github.com/LiuyeStudio/SPlayer-Next-Mobile/releases/download/v1.2.2/SPlayer-Next-1.2.2-x86_64.apk>      | <https://gh-proxy.com/https://github.com/LiuyeStudio/SPlayer-Next-Mobile/releases/download/v1.2.2/SPlayer-Next-1.2.2-x86_64.apk>      |
+| `SPlayer-Next-1.2.2-x86.apk`         | <https://ghfast.top/https://github.com/LiuyeStudio/SPlayer-Next-Mobile/releases/download/v1.2.2/SPlayer-Next-1.2.2-x86.apk>         | <https://gh-proxy.com/https://github.com/LiuyeStudio/SPlayer-Next-Mobile/releases/download/v1.2.2/SPlayer-Next-1.2.2-x86.apk>         |
+| `SPlayer-Next-1.2.2-universal.apk`   | <https://ghfast.top/https://github.com/LiuyeStudio/SPlayer-Next-Mobile/releases/download/v1.2.2/SPlayer-Next-1.2.2-universal.apk>   | <https://gh-proxy.com/https://github.com/LiuyeStudio/SPlayer-Next-Mobile/releases/download/v1.2.2/SPlayer-Next-1.2.2-universal.apk>   |
 
 ## Build from source
 

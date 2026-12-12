@@ -341,8 +341,8 @@ const api = {
     getRandomTracks: (limit: number) => ipcRenderer.invoke("library:getRandomTracks", limit),
     // 获取扫描状态
     isScanning: () => ipcRenderer.invoke("library:isScanning"),
-    // 弹出目录选择器，添加扫描目录
-    addScanDir: () => ipcRenderer.invoke("library:addScanDir"),
+    // 添加扫描目录，传入 dir 时直接采用该目录，否则弹出目录选择器
+    addScanDir: (dir?: string) => ipcRenderer.invoke("library:addScanDir", dir),
     // 移除扫描目录及其下曲目
     removeScanDir: (dir: string) => ipcRenderer.invoke("library:removeScanDir", dir),
     // 获取已配置的扫描目录

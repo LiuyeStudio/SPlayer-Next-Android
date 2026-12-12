@@ -1,5 +1,6 @@
 package com.splayer.next;
 
+import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
 import android.util.Log;
@@ -26,6 +27,7 @@ import com.splayer.next.plugins.SplayerPlayerPlugin;
 import com.splayer.next.plugins.SplayerStorePlugin;
 import com.splayer.next.plugins.SplayerStoragePlugin;
 import com.splayer.next.plugins.SplayerSystemPlugin;
+import com.splayer.next.plugins.SplayerUpdatePlugin;
 import com.splayer.next.plugins.SplayerWindowPlugin;
 
 public class MainActivity extends BridgeActivity {
@@ -51,6 +53,9 @@ public class MainActivity extends BridgeActivity {
     /** 界面是否处于前台可交互状态 */
     private boolean resumed;
 
+    /** 通知点击带回来的更新进度标记，等界面可以交互时再转给更新插件 */
+    private boolean pendingUpdateOpen;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         // 插件必须在 super.onCreate 之前注册，Capacitor 才会在桥初始化时加载
@@ -63,6 +68,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(SplayerSystemPlugin.class);
         registerPlugin(SplayerAudioCapturePlugin.class);
         registerPlugin(SplayerWindowPlugin.class);
+        registerPlugin(SplayerUpdatePlugin.class);
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
         observeSystemBarInsets();
@@ -191,6 +197,7 @@ public class MainActivity extends BridgeActivity {
     public void onResume() {
         super.onResume();
         this.resumed = true;
+        flushPendingUpdateOpen();
         if (this.rendererGone) {
             rebuildRenderer();
             return;
@@ -214,6 +221,28 @@ public class MainActivity extends BridgeActivity {
             applySystemBarVisibility(false);
         }
         super.onPause();
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        // 点击下载通知会带上这个标记，界面还没就绪时先记下来，等回到前台再转给插件
+        if (intent != null && intent.getBooleanExtra(SplayerUpdatePlugin.EXTRA_OPEN_PROGRESS, false)) {
+            this.pendingUpdateOpen = true;
+        }
+        flushPendingUpdateOpen();
+    }
+
+    /**
+     * 把攒下的通知点击标记交给更新插件
+     * 说明：JS 侧还没挂监听时插件会把标记存成一次性的，等渲染层调 consumeOpenRequest 来取
+     */
+    private void flushPendingUpdateOpen() {
+        if (!this.pendingUpdateOpen || this.bridge == null) {
+            return;
+        }
+        this.pendingUpdateOpen = false;
+        SplayerUpdatePlugin.onOpenRequested();
     }
 
     /**

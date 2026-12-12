@@ -2264,7 +2264,7 @@ class SplayerPlayerPlugin : Plugin() {
     private fun readMetadata(url: String, headers: Map<String, String>): JSObject {
         val retriever = MediaMetadataRetriever()
         try {
-            val uri = Uri.parse(url)
+            val uri = resolveCompatUri(url)
             val scheme = uri.scheme
             if (scheme == null || scheme == "file") {
                 retriever.setDataSource(uri.path ?: url)
@@ -2387,9 +2387,10 @@ internal fun resolveCompatUri(raw: String): Uri {
     val contentPrefix = "/_capacitor_content_"
     return when {
         raw.contains(filePrefix) -> Uri.parse("file://" + raw.substringAfter(filePrefix))
-        raw.contains(contentPrefix) -> Uri.parse(
-            "content://" + Uri.decode(raw.substringAfter(contentPrefix)),
-        )
+        // Capacitor 只把 content:/ 换成前缀，剩下的 /authority/path 原样保留，
+        // 所以还原时必须补回一个斜杠并保留百分号编码：多补斜杠会丢掉 authority，
+        // 解码会把 SAF 文档 ID 里的 %3A 和 %2F 变成 : 与 /，两种情况都会打不开文件
+        raw.contains(contentPrefix) -> Uri.parse("content:/" + raw.substringAfter(contentPrefix))
 
         raw.startsWith("http") || raw.startsWith("file:") || raw.startsWith("content:") -> Uri.parse(raw)
         File(raw).isAbsolute -> Uri.fromFile(File(raw))

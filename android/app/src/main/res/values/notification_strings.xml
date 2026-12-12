@@ -6,6 +6,10 @@
     <string name="notification_action_next">下一首</string>
     <string name="notification_action_like">喜欢</string>
     <string name="notification_action_unlike">取消喜欢</string>
+    <string name="notification_channel_update">应用更新</string>
+    <string name="notification_update_downloading_title">正在下载更新</string>
+    <string name="notification_update_downloaded_title">下载完成，点击打开应用</string>
+    <string name="notification_update_failed_title">更新下载失败</string>
     <string name="notification_channel_audio_capture">桌面音频采集</string>
     <string name="notification_audio_capture_title">正在采集桌面音频</string>
     <string name="notification_audio_capture_text">听歌识曲正在录制系统播放的声音</string>

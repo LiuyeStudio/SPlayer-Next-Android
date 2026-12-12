@@ -51,6 +51,9 @@ class SplayerStorePlugin : Plugin() {
 
         /** 通知权限在声明式权限配置里的别名 */
         private const val NOTIFICATION_ALIAS = "notifications"
+
+        /** 可嵌入的封面图片体积上限，超过时只写文本标签 */
+        private const val MAX_COVER_BYTES = 8L * 1024 * 1024
     }
 
     /** 偏好存储，键值均为字符串 */
@@ -345,6 +348,77 @@ class SplayerStorePlugin : Plugin() {
                     .put("database", database.absolutePath),
             )
         }
+    }
+
+    /**
+     * 把标题、歌手、专辑与封面写入音频文件的标签
+     *
+     * 封面读取失败时只放弃封面，文本标签照常写入；容器不支持时返回 skipped，文件保持原样
+     * @param call - 当前调用，参数 path、coverPath 与各标签字段，返回 ok、container、skipped、message
+     */
+    @PluginMethod
+    fun writeTags(call: PluginCall) {
+        val file = resolvePath(call, "path") ?: return
+        val coverPath = call.getString("coverPath")
+        val fields = TagFields(
+            title = call.getString("title"),
+            artist = call.getString("artist"),
+            album = call.getString("album"),
+            albumArtist = call.getString("albumArtist"),
+            year = call.getInt("year"),
+            genre = call.getString("genre"),
+            trackNumber = call.getInt("trackNumber"),
+            discNumber = call.getInt("discNumber"),
+            lyrics = call.getString("lyrics"),
+        )
+        bridge.execute {
+            if (!file.isFile) {
+                call.reject("文件不存在：${file.name}")
+                return@execute
+            }
+            val cover = coverPath?.takeIf { it.isNotBlank() }?.let { readCover(File(it)) }
+            val result = AudioTagWriter.write(file, fields.copy(cover = cover))
+            call.resolve(
+                JSObject()
+                    .put("ok", result.ok)
+                    .put("container", result.container)
+                    .put("skipped", result.skipped)
+                    .put("message", result.message ?: ""),
+            )
+        }
+    }
+
+    /**
+     * 读取并校验封面图片
+     *
+     * 只接受位于应用数据目录或缓存目录内、体积不超上限的 JPEG/PNG，其余情况返回 null
+     * @param candidate - 封面路径
+     * @returns 图片字节，校验失败时为 null
+     */
+    private fun readCover(candidate: File): ByteArray? {
+        val file = try {
+            candidate.canonicalFile
+        } catch (error: IOException) {
+            return null
+        }
+        if (!isInside(file, dataRoot) && !isInside(file, cacheRoot)) {
+            return null
+        }
+        if (!file.isFile || file.length() > MAX_COVER_BYTES) {
+            return null
+        }
+        val bytes = try {
+            file.readBytes()
+        } catch (error: IOException) {
+            return null
+        }
+        val isJpeg = bytes.size >= 3 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte()
+        val isPng = bytes.size >= 8 &&
+            bytes[0] == 0x89.toByte() &&
+            bytes[1] == 'P'.code.toByte() &&
+            bytes[2] == 'N'.code.toByte() &&
+            bytes[3] == 'G'.code.toByte()
+        return if (isJpeg || isPng) bytes else null
     }
 
     /**

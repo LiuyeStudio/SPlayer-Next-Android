@@ -2,6 +2,7 @@
  * GitHub 仓库相关接口
  */
 
+import { buildMirrorUrls } from "@/utils/update-mirror";
 import { compareVersion } from "@/utils/version";
 
 /** 贡献者信息 */
@@ -28,12 +29,24 @@ export interface LatestRelease {
   url: string;
 }
 
+/** 发布附件，应用内更新只关心安装包 */
+export interface ReleaseAsset {
+  /** 文件名，如 SPlayer-Next-1.2.2-arm64-v8a.apk */
+  name: string;
+  /** 下载地址 */
+  url: string;
+  /** 字节大小，未知为 0 */
+  size: number;
+}
+
 /** 最新发布的完整信息，用于应用内更新弹窗 */
 export interface LatestReleaseDetail extends LatestRelease {
   /** 发布说明，Markdown 原文 */
   notes: string;
   /** 发布时间，ISO 字符串 */
   publishedAt: string;
+  /** 发布附件列表，按接口返回顺序 */
+  assets: ReleaseAsset[];
 }
 
 /**
@@ -54,7 +67,21 @@ interface ReleasePayload {
   body?: string;
   /** 发布时间 */
   published_at?: string;
+  /** 附件列表，安装包从这里取 */
+  assets?: { name?: string; browser_download_url?: string; size?: number }[];
 }
+
+/**
+ * 过滤出带文件名的有效附件
+ * @param payload - 发布响应
+ * @returns 归一化后的附件列表
+ */
+const toAssets = (payload: ReleasePayload): ReleaseAsset[] =>
+  (payload.assets ?? []).flatMap((asset) =>
+    asset.name && asset.browser_download_url
+      ? [{ name: asset.name, url: asset.browser_download_url, size: asset.size ?? 0 }]
+      : [],
+  );
 
 /**
  * 请求 GitHub 发布接口
@@ -76,6 +103,25 @@ const requestRelease = async <T>(url: string): Promise<T | null> => {
   } finally {
     clearTimeout(timer);
   }
+};
+
+/**
+ * 依次尝试候选地址请求接口
+ * @param url - 原始接口地址
+ * @param mirrors - 加速地址前缀，顺序即优先级
+ * @param directFirst - 原始地址是否优先
+ * @returns 首个成功的响应体，全部失败时为 null
+ */
+const requestWithMirrors = async <T>(
+  url: string,
+  mirrors: string[],
+  directFirst: boolean,
+): Promise<T | null> => {
+  for (const candidate of buildMirrorUrls(url, mirrors, directFirst)) {
+    const data = await requestRelease<T>(candidate);
+    if (data) return data;
+  }
+  return null;
 };
 
 /**
@@ -114,15 +160,25 @@ export const getContributors = async (): Promise<Contributor[]> => {
  *
  * 正式版在本仓库以草稿创建，`releases/latest` 取不到时退到发布列表按版本号挑最高
  * @param slug - owner/name 标识
+ * @param mirrors - 加速地址前缀，顺序即优先级
+ * @param directFirst - 原始地址是否优先
  * @returns 最新发布响应，网络失败或没有发布时为 null
  */
-const pickLatestRelease = async (slug: string): Promise<ReleasePayload | null> => {
-  const latest = await requestRelease<ReleasePayload>(
+const pickLatestRelease = async (
+  slug: string,
+  mirrors: string[],
+  directFirst: boolean,
+): Promise<ReleasePayload | null> => {
+  const latest = await requestWithMirrors<ReleasePayload>(
     `https://api.github.com/repos/${slug}/releases/latest`,
+    mirrors,
+    directFirst,
   );
   if (latest?.tag_name) return latest;
-  const list = await requestRelease<ReleasePayload[]>(
+  const list = await requestWithMirrors<ReleasePayload[]>(
     `https://api.github.com/repos/${slug}/releases?per_page=20`,
+    mirrors,
+    directFirst,
   );
   if (!Array.isArray(list)) return null;
   let best: ReleasePayload | null = null;
@@ -150,21 +206,25 @@ const toVersion = (payload: ReleasePayload): string => (payload.tag_name ?? "").
 export const getLatestRelease = async (repoUrl: string): Promise<LatestRelease | null> => {
   const slug = toRepoSlug(repoUrl);
   if (!slug) return null;
-  const payload = await pickLatestRelease(slug);
+  const payload = await pickLatestRelease(slug, [], true);
   return payload ? toLatestRelease(payload, `${repoUrl}/releases`) : null;
 };
 
 /**
  * 获取最新发布的完整信息，供更新弹窗展示更新说明与日期
+ *
+ * 直连 api.github.com 失败时按加速地址重试，保证国内也能检查更新
  * @param repoUrl - 仓库地址
- * @returns 最新版本、发布页、更新说明与发布时间，失败时为 null
+ * @param mirrors - 加速地址前缀，顺序即优先级
+ * @returns 最新版本、发布页、更新说明、发布时间与附件列表，失败时为 null
  */
 export const getLatestReleaseDetail = async (
   repoUrl: string,
+  mirrors: string[] = [],
 ): Promise<LatestReleaseDetail | null> => {
   const slug = toRepoSlug(repoUrl);
   if (!slug) return null;
-  const payload = await pickLatestRelease(slug);
+  const payload = await pickLatestRelease(slug, mirrors, true);
   if (!payload) return null;
   const release = toLatestRelease(payload, `${repoUrl}/releases`);
   if (!release) return null;
@@ -172,5 +232,6 @@ export const getLatestReleaseDetail = async (
     ...release,
     notes: payload.body ?? "",
     publishedAt: payload.published_at ?? "",
+    assets: toAssets(payload),
   };
 };

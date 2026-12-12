@@ -114,17 +114,17 @@
 | `SPlayer-Next-1.2.2-x86.apk`         | x86 模拟器与平板                   |
 | `SPlayer-Next-1.2.2-universal.apk`   | 全架构通用，体积最大               |
 
-### 国内下载（蓝奏云）
+### 国内下载（加速镜像）
 
-包体与 Releases 完全一致，国内下载更快，无需登录。
+下面链接由 GitHub 加速代理转发，包体与 Releases 完全一致；某个前缀不可用时换另一个，或直接下载上方 GitHub 资产。应用内检查更新时也会按「设置 → 其他设置 → 加速镜像」里的列表依次尝试。
 
-| 安装包                               | 下载                                     |
-| ------------------------------------ | ---------------------------------------- |
-| `SPlayer-Next-1.2.2-arm64-v8a.apk`   | <https://wwbdg.lanzouq.com/ighc34jgfmzc> |
-| `SPlayer-Next-1.2.2-armeabi-v7a.apk` | <https://wwbdg.lanzouq.com/i0ezO4jgfn1e> |
-| `SPlayer-Next-1.2.2-x86_64.apk`      | <https://wwbdg.lanzouq.com/i5byt4jgfn8b> |
-| `SPlayer-Next-1.2.2-x86.apk`         | <https://wwbdg.lanzouq.com/iuKMv4jgfn5i> |
-| `SPlayer-Next-1.2.2-universal.apk`   | <https://wwbdg.lanzouq.com/iRNPA4jgfmxa> |
+| 安装包                               | ghfast.top                                                                                                                          | gh-proxy.com                                                                                                                          |
+| ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `SPlayer-Next-1.2.2-arm64-v8a.apk`   | <https://ghfast.top/https://github.com/LiuyeStudio/SPlayer-Next-Mobile/releases/download/v1.2.2/SPlayer-Next-1.2.2-arm64-v8a.apk>   | <https://gh-proxy.com/https://github.com/LiuyeStudio/SPlayer-Next-Mobile/releases/download/v1.2.2/SPlayer-Next-1.2.2-arm64-v8a.apk>   |
+| `SPlayer-Next-1.2.2-armeabi-v7a.apk` | <https://ghfast.top/https://github.com/LiuyeStudio/SPlayer-Next-Mobile/releases/download/v1.2.2/SPlayer-Next-1.2.2-armeabi-v7a.apk> | <https://gh-proxy.com/https://github.com/LiuyeStudio/SPlayer-Next-Mobile/releases/download/v1.2.2/SPlayer-Next-1.2.2-armeabi-v7a.apk> |
+| `SPlayer-Next-1.2.2-x86_64.apk`      | <https://ghfast.top/https://github.com/LiuyeStudio/SPlayer-Next-Mobile/releases/download/v1.2.2/SPlayer-Next-1.2.2-x86_64.apk>      | <https://gh-proxy.com/https://github.com/LiuyeStudio/SPlayer-Next-Mobile/releases/download/v1.2.2/SPlayer-Next-1.2.2-x86_64.apk>      |
+| `SPlayer-Next-1.2.2-x86.apk`         | <https://ghfast.top/https://github.com/LiuyeStudio/SPlayer-Next-Mobile/releases/download/v1.2.2/SPlayer-Next-1.2.2-x86.apk>         | <https://gh-proxy.com/https://github.com/LiuyeStudio/SPlayer-Next-Mobile/releases/download/v1.2.2/SPlayer-Next-1.2.2-x86.apk>         |
+| `SPlayer-Next-1.2.2-universal.apk`   | <https://ghfast.top/https://github.com/LiuyeStudio/SPlayer-Next-Mobile/releases/download/v1.2.2/SPlayer-Next-1.2.2-universal.apk>   | <https://gh-proxy.com/https://github.com/LiuyeStudio/SPlayer-Next-Mobile/releases/download/v1.2.2/SPlayer-Next-1.2.2-universal.apk>   |
 
 ## 从源码构建
 

@@ -3,6 +3,7 @@ import { getContributors, type Contributor } from "@/apis/github";
 import { useCopyText } from "@/composables/useCopyText";
 import { updateSection } from "@/settings/sections/update";
 import { legalSection } from "@/settings/sections/legal";
+import { useSettingsStore } from "@/stores/settings";
 import { useUpdateStore } from "@/stores/update";
 import { platform } from "@/platform/capabilities";
 import { openExternal } from "@/utils/url";
@@ -18,6 +19,8 @@ import {
 } from "@/utils/config";
 import IconLucideGithub from "~icons/lucide/github";
 import IconLucideRss from "~icons/lucide/rss";
+import IconLucideUsers from "~icons/lucide/users";
+import IconLucideBuilding2 from "~icons/lucide/building-2";
 import IconLucideArrowUpRight from "~icons/lucide/arrow-up-right";
 import IconLucideChevronDown from "~icons/lucide/chevron-down";
 
@@ -36,6 +39,10 @@ const itemStyle = (index: number) => ({
 const { t } = useI18n();
 const { copy } = useCopyText();
 const update = useUpdateStore();
+const settings = useSettingsStore();
+
+/** 被忽略的更新版本，空串表示没有忽略任何版本 */
+const ignoredVersion = computed(() => settings.system.update.ignoredVersion);
 
 /** 提交时间 */
 const commitTimeAgo = useTimeAgo(new Date(COMMIT_DATE));
@@ -131,6 +138,8 @@ const dependencies: Dependency[] = [
 const community = computed(() => [
   { name: REPO_NAME, url: REPO_URL, icon: IconLucideGithub },
   { name: t("settings.about.officialSite"), url: HOMEPAGE_URL, icon: IconLucideRss },
+  { name: t("settings.about.qq"), url: "https://qm.qq.com/q/8wdfCAr74Q", icon: IconLucideUsers },
+  { name: t("settings.about.studio"), url: "https://liuyes.top", icon: IconLucideBuilding2 },
 ]);
 
 /** 贡献者列表，取自当前发布仓库 */
@@ -198,6 +207,9 @@ onMounted(async () => {
                   : t("settings.about.checkUpdate")
           }}
         </SButton>
+        <p v-if="ignoredVersion" class="text-xs text-on-surface-variant/60">
+          {{ t("settings.about.ignoredVersion", { version: ignoredVersion }) }}
+        </p>
       </SCard>
     </section>
     <SettingsSection
@@ -303,18 +315,23 @@ onMounted(async () => {
         <span class="w-0.75 h-4 rounded-full bg-primary" />
         {{ t("settings.section.community") }}
       </h3>
-      <div class="animate-slide-in-item grid grid-cols-3 gap-2.5" :style="itemStyle(10)">
+      <div
+        class="animate-slide-in-item grid gap-2.5 grid-cols-[repeat(auto-fit,minmax(9rem,1fr))]"
+        :style="itemStyle(10)"
+      >
         <SCard
           v-for="item in community"
           :key="item.name"
           variant="settings"
           hoverable
           :bordered="false"
-          class="flex items-center gap-2.5"
+          class="flex items-center gap-2.5 min-w-0"
           @click="openExternal(item.url)"
         >
           <component :is="item.icon" class="size-5 text-on-surface-variant shrink-0" />
-          <span class="text-sm font-medium text-on-surface truncate">{{ item.name }}</span>
+          <span class="text-sm font-medium text-on-surface min-w-0 break-words leading-snug">
+            {{ item.name }}
+          </span>
         </SCard>
       </div>
     </section>

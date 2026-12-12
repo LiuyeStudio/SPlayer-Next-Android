@@ -53,7 +53,7 @@ describe("getLatestRelease", () => {
 });
 
 describe("getLatestReleaseDetail", () => {
-  it("带上更新说明与发布时间", async () => {
+  it("带上更新说明、发布时间与安装包附件", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async () =>
@@ -62,6 +62,14 @@ describe("getLatestReleaseDetail", () => {
           html_url: "u",
           body: "## 中文",
           published_at: "2026-12-12T07:10:18Z",
+          assets: [
+            {
+              name: "SPlayer-Next-1.3.0-arm64-v8a.apk",
+              browser_download_url: "https://github.com/a.apk",
+              size: 123,
+            },
+            { name: "checksums.txt" },
+          ],
         }),
       ),
     );
@@ -70,10 +78,13 @@ describe("getLatestReleaseDetail", () => {
       url: "u",
       notes: "## 中文",
       publishedAt: "2026-12-12T07:10:18Z",
+      assets: [
+        { name: "SPlayer-Next-1.3.0-arm64-v8a.apk", url: "https://github.com/a.apk", size: 123 },
+      ],
     });
   });
 
-  it("缺少说明与发布时间时回落空串", async () => {
+  it("缺少说明、发布时间与附件时回落空值", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => reply(200, { tag_name: "v1.3.0", html_url: "u" })),
@@ -83,7 +94,23 @@ describe("getLatestReleaseDetail", () => {
       url: "u",
       notes: "",
       publishedAt: "",
+      assets: [],
     });
+  });
+
+  it("直连失败时按加速地址重试", async () => {
+    const fetchMock = vi.fn(async (url: string) =>
+      String(url).startsWith("https://ghfast.top/")
+        ? reply(200, { tag_name: "v1.3.0", html_url: "u" })
+        : reply(502, { message: "Bad Gateway" }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(getLatestReleaseDetail(REPO, ["https://ghfast.top"])).resolves.toMatchObject({
+      version: "1.3.0",
+    });
+    expect(String(fetchMock.mock.calls[1][0])).toBe(
+      "https://ghfast.top/https://api.github.com/repos/LiuyeStudio/SPlayer-Next-Mobile/releases/latest",
+    );
   });
 
   it("网络失败返回 null", async () => {

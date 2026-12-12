@@ -21,6 +21,17 @@ import { libraryPlugin, onScanProgress, type NativeMediaTrack } from "../plugins
 import { playerPlugin, type NativeTrackMeta } from "../plugins/player";
 import { joinPath, storePlugin } from "../plugins/store";
 import { appPaths, dataFilePath, readDataJson, renderablePath, writeDataJson } from "./dataStore";
+import {
+  isMediaDirCoveredByTree,
+  isTreeFileCoveredByMedia,
+  isTreeRootCoveredByMedia,
+  isTreeRootNested,
+  shadowedTrackIds,
+  treeOverlapsMediaDirs,
+  treeVolumePath,
+  treesOverlap,
+  type TrackOwnership,
+} from "./libraryScope";
 
 /** 索引快照结构版本，字段变化时递增以丢弃旧快照 */
 const SNAPSHOT_VERSION = 1;
@@ -99,6 +110,18 @@ export interface ScanDirEntry {
   kind: "mediaStore" | "tree";
 }
 
+/** 添加目录弹窗的候选条目 */
+export interface ScanDirCandidate {
+  /** 列表键 */
+  id: string;
+  /** 展示名 */
+  label: string;
+  /** 添加时传给 addScanDir 的目录地址 */
+  uri: string;
+  /** 是否已在曲库中，渲染层据此标记并禁用 */
+  added: boolean;
+}
+
 /** 索引快照，落盘为 library.json */
 interface LibrarySnapshot {
   /** 结构版本 */
@@ -119,6 +142,8 @@ interface LibrarySnapshot {
   trackRoots?: Record<string, string>;
   /** 是否已写入过默认根目录，用户清空后不再自动补回 */
   rootsInitialized?: boolean;
+  /** 最近一次扫描在设备上见过的 MediaStore 顶层目录，作为添加目录时的候选 */
+  observedDirs?: string[];
 }
 
 /** 标签覆盖记录，Android 无 TagLib，写入只落在本地覆盖表 */
@@ -148,6 +173,7 @@ interface TheAudioDbResponse {
 let tracks: Track[] = [];
 let scanDirs: string[] = [];
 let treeDirs: string[] = [];
+let observedDirs: string[] = [];
 let excludedDirs: ExcludedDir[] = [];
 let rootsInitialized = false;
 let loaded = false;
@@ -324,6 +350,21 @@ const inScanScope = (native: NativeMediaTrack): boolean => {
   return scanDirs.includes(root) && !isExcluded(root, relative);
 };
 
+/**
+ * 收集设备上出现过音频的 MediaStore 顶层目录
+ * 未纳入扫描的目录同样保留，否则用户无法从应用内添加这些目录
+ * @param natives - 原生扫描返回的全部曲目
+ * @returns 去重排序后的顶层目录名
+ */
+const collectObservedDirs = (natives: NativeMediaTrack[]): string[] => {
+  const dirs = new Set<string>();
+  for (const native of natives) {
+    const root = topSegment(native.relativePath ?? "");
+    if (root) dirs.add(root);
+  }
+  return [...dirs].sort((left, right) => left.localeCompare(right));
+};
+
 /** 裁掉不再归属任何根或被排除的曲目 */
 const pruneTracks = (): void => {
   tracks = tracks.filter((track) => {
@@ -377,9 +418,13 @@ const buildStorageTrack = (entry: StorageEntry, probe: StorageProbe): Track =>
 /**
  * 递归列举树目录中的音频文件并探测元信息
  * @param root - SAF 树 uri
+ * @param isCovered - 判断文件是否已被 MediaStore 目录收录，命中时跳过探测
  * @returns 曲目列表，超出深度上限的分支不再展开
  */
-const scanTreeRoot = async (root: string): Promise<TreeScanned[]> => {
+const scanTreeRoot = async (
+  root: string,
+  isCovered: (relativePath: string) => boolean,
+): Promise<TreeScanned[]> => {
   const found: TreeScanned[] = [];
   const pending: Array<{ dir: string; depth: number }> = [{ dir: "", depth: 0 }];
   for (let index = 0; index < pending.length; index += 1) {
@@ -395,6 +440,7 @@ const scanTreeRoot = async (root: string): Promise<TreeScanned[]> => {
         continue;
       }
       if (!isAudioName(entry.name)) continue;
+      if (isCovered(relativePath)) continue;
       const probe = await probeStorageAudio(entry.uri);
       found.push({ track: buildStorageTrack(entry, probe), relativePath });
     }
@@ -404,43 +450,37 @@ const scanTreeRoot = async (root: string): Promise<TreeScanned[]> => {
 };
 
 /**
- * 解码 uri 片段，转义不完整时保留原文
- * @param value - 待解码片段
- * @returns 解码结果
+ * 取出索引里确实收录了曲目的 MediaStore 顶层目录
+ * 只有扫到了文件的目录才会遮挡树目录，权限受限时不会把树目录的曲目误判成重复
+ * @returns 目录名列表
  */
-const decodeSegment = (value: string): string => {
-  try {
-    return decodeURIComponent(value);
-  } catch {
-    return value;
+const collectCoveredMediaDirs = (): string[] => {
+  const dirs = new Set<string>();
+  for (const root of trackRootById.values()) {
+    if (!isTreeUri(root)) dirs.add(root);
   }
+  return [...dirs];
 };
 
 /**
- * 取出树 uri 的卷内路径，用于判断两个树是否嵌套
- * @param uri - SAF 树 uri
- * @returns 形如 `primary:Music/sub` 的路径，非树 uri 返回空串
+ * 判断是否存在落在某个树根内的 MediaStore 目录排除规则
+ * 排除规则按根记录、树目录不受它约束，因此这类树根不能整个跳过
+ * @param root - 已配置的树目录 uri
+ * @returns 存在排除规则时为 true
  */
-const treeVolumePath = (uri: string): string => {
-  const marker = "/tree/";
-  const at = uri.indexOf(marker);
-  if (!isTreeUri(uri) || at < 0) return "";
-  const rest = uri.slice(at + marker.length);
-  const end = rest.indexOf("/");
-  return decodeSegment(end < 0 ? rest : rest.slice(0, end));
-};
+const hasExcludedMediaDir = (root: string): boolean =>
+  excludedDirs.some((item) => !isTreeUri(item.root) && isTreeRootCoveredByMedia(root, [item.root]));
 
 /**
- * 判断新选的树是否落在已配置的树内，避免同一批文件被两个根重复收录
- * @param existing - 已配置的树 uri
- * @param candidate - 新选的树 uri
- * @returns 是否嵌套
+ * 判断树根是否整个落在已被收录的根内
+ * 这类根扫出的每个文件都已有归属，再走一遍只会按另一个 uri 重复入库
+ * @param root - 已配置的树目录 uri
+ * @param mediaDirs - 索引里已有曲目的 MediaStore 顶层目录
+ * @returns 被其他根完整覆盖时为 true
  */
-const isNestedTree = (existing: string, candidate: string): boolean => {
-  const base = treeVolumePath(existing);
-  const target = treeVolumePath(candidate);
-  return base.length > 0 && target.length > base.length && target.startsWith(`${base}/`);
-};
+const isShadowedTreeRoot = (root: string, mediaDirs: readonly string[]): boolean =>
+  isTreeRootNested(root, treeDirs) ||
+  (isTreeRootCoveredByMedia(root, mediaDirs) && !hasExcludedMediaDir(root));
 
 /**
  * 同步取扫描根的展示名，树 uri 用卷内路径的末段
@@ -618,6 +658,7 @@ const persistLibrary = (): void => {
     relativePaths: Object.fromEntries(relativePathById),
     trackRoots: Object.fromEntries(trackRootById),
     rootsInitialized,
+    observedDirs,
   };
   persistChain = persistChain
     .then(async () => writeDataJson(await dataFilePath("library.json"), snapshot))
@@ -626,14 +667,40 @@ const persistLibrary = (): void => {
     });
 };
 
+/**
+ * 裁掉被另一个根重复收录的曲目
+ *
+ * 公共 Music 目录可以既作为 MediaStore 顶层目录、又被目录选择器加成 SAF 树目录，
+ * 同一批文件按两个 uri 各算一个 id 就会在库里出现两条一模一样的歌；
+ * 旧的快照里已经并存了这类重复，加载时按物理归属清理，用户不必手动清库
+ * @returns 裁掉的曲目数量
+ */
+const dropShadowedTracks = (): number => {
+  const ownerships: TrackOwnership[] = [];
+  for (const track of tracks) {
+    const root = trackRootById.get(track.id);
+    if (!root) continue;
+    ownerships.push({ id: track.id, root, relativePath: relativePathById.get(track.id) ?? "" });
+  }
+  const shadowed = shadowedTrackIds(ownerships, treeDirs, (dir, path) => isExcluded(dir, path));
+  if (shadowed.size === 0) return 0;
+  tracks = tracks.filter((track) => !shadowed.has(track.id));
+  for (const id of shadowed) {
+    relativePathById.delete(id);
+    trackRootById.delete(id);
+  }
+  return shadowed.size;
+};
+
 /** 从快照恢复索引并重放标签覆盖 */
 const loadLibrary = async (): Promise<void> => {
   const snapshot = await readDataJson<LibrarySnapshot>(await dataFilePath("library.json"));
   if (snapshot && snapshot.version === SNAPSHOT_VERSION) {
     tracks = Array.isArray(snapshot.tracks) ? snapshot.tracks : [];
-    scanDirs = Array.isArray(snapshot.scanDirs) ? snapshot.scanDirs : [];
-    treeDirs = Array.isArray(snapshot.treeDirs) ? snapshot.treeDirs : [];
+    scanDirs = Array.isArray(snapshot.scanDirs) ? [...new Set(snapshot.scanDirs)] : [];
+    treeDirs = Array.isArray(snapshot.treeDirs) ? [...new Set(snapshot.treeDirs)] : [];
     excludedDirs = Array.isArray(snapshot.excludedDirs) ? snapshot.excludedDirs : [];
+    observedDirs = Array.isArray(snapshot.observedDirs) ? snapshot.observedDirs : [];
     rootsInitialized = snapshot.rootsInitialized === true;
     relativePathById.clear();
     for (const [id, relative] of Object.entries(snapshot.relativePaths ?? {})) {
@@ -647,11 +714,14 @@ const loadLibrary = async (): Promise<void> => {
       if (!trackRootById.has(id)) trackRootById.set(id, topSegment(relative));
     }
   }
-  if (!rootsInitialized) {
+  const dropped = dropShadowedTracks();
+  const initializeRoots = !rootsInitialized;
+  if (initializeRoots) {
     rootsInitialized = true;
     if (scanDirs.length === 0 && treeDirs.length === 0) scanDirs = [DEFAULT_SCAN_DIR];
-    persistLibrary();
   }
+  if (dropped > 0) console.info(`[library] 已清理重复收录的曲目 ${dropped} 首`);
+  if (initializeRoots || dropped > 0) persistLibrary();
   overrideRecords = await loadOverrides();
   for (const track of tracks) {
     const override = overrideRecords[track.path ?? ""];
@@ -723,6 +793,33 @@ export const subscribeScanProgress = (handler: (progress: ScanProgress) => void)
 };
 
 /**
+ * 扫描一个树目录，把还没有归属的曲目并入索引
+ * 已被 MediaStore 目录收录的同一物理文件会跳过，否则两种 uri 形态会各写一条曲目
+ * @param root - SAF 树 uri
+ * @returns 新增的曲目数量
+ */
+const indexTreeRoot = async (root: string): Promise<number> => {
+  const mediaDirs = collectCoveredMediaDirs();
+  if (isShadowedTreeRoot(root, mediaDirs)) return 0;
+  const known = new Set(tracks.map((track) => track.id));
+  const added: Track[] = [];
+  const scannedFiles = await scanTreeRoot(root, (relativePath) =>
+    isTreeFileCoveredByMedia(root, relativePath, mediaDirs, isExcluded),
+  );
+  for (const scanned of scannedFiles) {
+    if (known.has(scanned.track.id)) continue;
+    known.add(scanned.track.id);
+    const override = overrideRecords[scanned.track.path ?? ""];
+    if (override) applyOverride(scanned.track, override);
+    added.push(scanned.track);
+    relativePathById.set(scanned.track.id, scanned.relativePath);
+    trackRootById.set(scanned.track.id, root);
+  }
+  tracks = [...tracks, ...added];
+  return added.length;
+};
+
+/**
  * 触发一次全量扫描并重建索引
  * @returns 成功标记与失败错误码
  */
@@ -739,7 +836,9 @@ export const scanLibrary = async (): Promise<{ ok: boolean; error?: ErrorCode }>
     const result = await libraryPlugin.scan({ refresh: true });
     const { text } = await storePlugin.readText({ path: result.path });
     if (cancelRequested) return { ok: false, error: ErrorCode.UNKNOWN };
-    const natives = parseNativeTracks(text).filter(inScanScope);
+    const parsed = parseNativeTracks(text);
+    observedDirs = collectObservedDirs(parsed);
+    const natives = parsed.filter(inScanScope);
     const next = natives.map(buildTrack);
     relativePathById.clear();
     trackRootById.clear();
@@ -749,9 +848,14 @@ export const scanLibrary = async (): Promise<{ ok: boolean; error?: ErrorCode }>
       relativePathById.set(id, relative);
       trackRootById.set(id, topSegment(relative));
     });
+    const mediaDirs = collectCoveredMediaDirs();
     for (const root of treeDirs) {
       if (cancelRequested) break;
-      for (const scanned of await scanTreeRoot(root)) {
+      if (isShadowedTreeRoot(root, mediaDirs)) continue;
+      const scannedFiles = await scanTreeRoot(root, (relativePath) =>
+        isTreeFileCoveredByMedia(root, relativePath, mediaDirs, isExcluded),
+      );
+      for (const scanned of scannedFiles) {
         if (trackRootById.has(scanned.track.id)) continue;
         next.push(scanned.track);
         relativePathById.set(scanned.track.id, scanned.relativePath);
@@ -825,36 +929,64 @@ export const getFolderTreeSource = (): FolderTreeSource => {
 };
 
 /**
- * 打开系统目录选择器并添加一个 SAF 树目录
- * 选中后立即扫描该树，新增曲目并入现有索引
- * @returns 新增的树 uri 或错误码
+ * 添加扫描目录
+ * 不传地址时拉起系统目录选择器，显式传入 MediaStore 顶层目录名时直接加入
+ * 已被其他根完整覆盖的地址只返回错误码，不写入索引，避免同一批文件被两个根各收一次
+ * @param target - 已选定的目录地址，缺省时由系统选择器给出
+ * @returns 新增的目录地址或错误码
  */
-export const addScanDir = async (): Promise<{ ok: boolean; dir?: string; error?: ErrorCode }> => {
+export const addScanDir = async (
+  target?: string,
+): Promise<{ ok: boolean; dir?: string; error?: ErrorCode }> => {
   await ensureLoaded();
-  const picked = await pickStorageDirectory();
+  const picked = target ? { dir: target, canceled: false } : await pickStorageDirectory();
   if (picked.canceled || !picked.dir) return { ok: false, error: ErrorCode.SCAN_DIR_NOT_SELECTED };
   const uri = picked.dir;
   if (allRoots().includes(uri)) return { ok: false, error: ErrorCode.SCAN_DIR_EXISTS };
-  if (treeDirs.some((existing) => isNestedTree(existing, uri))) {
-    return { ok: false, error: ErrorCode.SCAN_DIR_NESTED };
+  if (!isTreeUri(uri)) {
+    if (!observedDirs.includes(uri)) return { ok: false, error: ErrorCode.SCAN_DIR_NOT_FOUND };
+    if (isMediaDirCoveredByTree(uri, treeDirs)) {
+      return { ok: false, error: ErrorCode.SCAN_DIR_EXISTS };
+    }
+    scanDirs = [...scanDirs, uri];
+    persistLibrary();
+    return { ok: true, dir: uri };
   }
+  if (treesOverlap(uri, treeDirs)) return { ok: false, error: ErrorCode.SCAN_DIR_NESTED };
+  if (treeOverlapsMediaDirs(uri, scanDirs)) return { ok: false, error: ErrorCode.SCAN_DIR_NESTED };
   treeDirs = [...treeDirs, uri];
   cancelScan();
-  const known = new Set(tracks.map((track) => track.id));
-  const added: Track[] = [];
-  for (const scanned of await scanTreeRoot(uri)) {
-    if (known.has(scanned.track.id)) continue;
-    known.add(scanned.track.id);
-    const override = overrideRecords[scanned.track.path ?? ""];
-    if (override) applyOverride(scanned.track, override);
-    added.push(scanned.track);
-    relativePathById.set(scanned.track.id, scanned.relativePath);
-    trackRootById.set(scanned.track.id, uri);
-  }
-  tracks = [...tracks, ...added];
+  await indexTreeRoot(uri);
   rebuildIndex();
   persistLibrary();
   return { ok: true, dir: uri };
+};
+
+/**
+ * 列出添加目录弹窗的候选
+ * 设备上出现过音频的 MediaStore 顶层目录可添加，已配置的根目录与已被树目录覆盖的目录标记为已添加
+ * @returns 候选列表，已添加的排在后面
+ */
+export const listScanDirCandidates = async (): Promise<ScanDirCandidate[]> => {
+  await ensureLoaded();
+  const dirs = [...new Set([...scanDirs, ...observedDirs])].sort((left, right) =>
+    left.localeCompare(right),
+  );
+  const candidates: ScanDirCandidate[] = dirs.map((dir) => ({
+    id: `mediaStore|${dir}`,
+    label: dir,
+    uri: dir,
+    added: scanDirs.includes(dir) || isMediaDirCoveredByTree(dir, treeDirs),
+  }));
+  for (const root of treeDirs) {
+    candidates.push({
+      id: `tree|${root}`,
+      label: await scanRootLabel(root),
+      uri: root,
+      added: true,
+    });
+  }
+  return candidates.sort((left, right) => Number(left.added) - Number(right.added));
 };
 
 /**
@@ -866,10 +998,16 @@ export const removeScanDir = async (root: string): Promise<{ ok: boolean; error?
   await ensureLoaded();
   if (!allRoots().includes(root)) return { ok: false, error: ErrorCode.SCAN_DIR_NOT_FOUND };
   cancelScan();
+  const removedTree = isTreeUri(root);
   scanDirs = scanDirs.filter((item) => item !== root);
   treeDirs = treeDirs.filter((item) => item !== root);
   excludedDirs = excludedDirs.filter((item) => item.root !== root);
   pruneTracks();
+  if (!removedTree) {
+    // 被移除的 MediaStore 目录可能正遮挡着树目录，补回这些树目录的曲目，避免歌凭空消失
+    for (const tree of treeDirs) await indexTreeRoot(tree);
+    rebuildIndex();
+  }
   persistLibrary();
   return { ok: true };
 };

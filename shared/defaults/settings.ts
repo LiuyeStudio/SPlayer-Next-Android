@@ -10,6 +10,9 @@ import { defaultHotkeyConfig } from "./hotkeys";
  */
 export const DYNAMIC_ISLAND_BASE_HEIGHT = 40;
 
+/** 内置安装包下载加速地址，按顺序尝试，全部失败才回退 GitHub 原始地址 */
+export const defaultUpdateMirrors = ["https://ghfast.top/", "https://gh-proxy.com/"];
+
 /** 默认配置 */
 export const defaultSystemConfig: SystemConfig = {
   player: {
@@ -155,6 +158,8 @@ export const defaultSystemConfig: SystemConfig = {
   update: {
     autoCheck: true,
     channel: "stable",
+    mirrors: [...defaultUpdateMirrors],
+    ignoredVersion: "",
   },
   system: {
     rememberWindowState: true,

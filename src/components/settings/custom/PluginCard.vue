@@ -5,8 +5,6 @@ import { isExternalUrl, openExternal } from "@/utils/url";
 import IconSettings2 from "~icons/lucide/settings-2";
 import IconRefreshCw from "~icons/lucide/refresh-cw";
 import IconTrash2 from "~icons/lucide/trash-2";
-import IconFlaskConical from "~icons/lucide/flask-conical";
-import PluginTestDialog from "@/components/settings/custom/PluginTestDialog.vue";
 
 const props = defineProps<{ info: PluginInfo; checking?: boolean }>();
 
@@ -55,12 +53,6 @@ const settings = computed(() =>
 
 const menuItems = computed<DropdownMenuItem[]>(() => [
   {
-    key: "test",
-    label: t("settings.plugins.test.menu"),
-    icon: markRaw(IconFlaskConical),
-    show: props.info.status.state === "ready",
-  },
-  {
     key: "check",
     label: t("settings.plugins.checkUpdate"),
     icon: markRaw(IconRefreshCw),
@@ -75,13 +67,9 @@ const menuItems = computed<DropdownMenuItem[]>(() => [
   },
 ]);
 
-/** 插件测试弹窗开关 */
-const testOpen = ref(false);
-
 const onMenuSelect = (key: string): void => {
   const id = props.info.manifest.id;
-  if (key === "test") testOpen.value = true;
-  else if (key === "check") emit("check", id);
+  if (key === "check") emit("check", id);
   else if (key === "uninstall") emit("uninstall", id);
 };
 </script>
@@ -177,7 +165,4 @@ const onMenuSelect = (key: string): void => {
       </div>
     </template>
   </PluginCardBase>
-
-  <!-- 插件测试 -->
-  <PluginTestDialog v-model:open="testOpen" :info="info" />
 </template>

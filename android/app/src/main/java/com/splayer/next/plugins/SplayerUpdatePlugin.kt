@@ -1,0 +1,268 @@
+package com.splayer.next.plugins
+
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import android.util.Log
+import androidx.core.content.FileProvider
+import com.getcapacitor.JSObject
+import com.getcapacitor.Plugin
+import com.getcapacitor.PluginCall
+import com.getcapacitor.PluginMethod
+import com.getcapacitor.annotation.CapacitorPlugin
+import org.json.JSONObject
+import java.io.File
+
+private const val TAG = "SplayerUpdatePlugin"
+private const val UPDATE_DIR = "updates"
+
+/**
+ * 应用内更新的原生侧入口：下载状态查询、启动下载、拉起安装器、通知点击唤起
+ */
+@CapacitorPlugin(name = "SplayerUpdate")
+class SplayerUpdatePlugin : Plugin() {
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    companion object {
+        const val EVENT_PROGRESS = "progress"
+        const val EVENT_OPEN_PROGRESS = "openProgress"
+
+        /** 通知点击回传到 Activity 的标记，MainActivity 收到后转给这里 */
+        const val EXTRA_OPEN_PROGRESS = "openUpdateProgress"
+
+        @Volatile
+        private var instance: SplayerUpdatePlugin? = null
+
+        /** Activity 先收到点击、JS 还没挂监听时先攒着的标记 */
+        @Volatile
+        private var pendingOpen = false
+
+        /**
+         * 向 JS 推事件，没有活性监听就直接丢弃，服务侧随时可调
+         * @param event - 事件名
+         * @param payload - 事件数据
+         */
+        internal fun emitToJs(event: String, payload: JSObject) {
+            val plugin = instance ?: return
+            plugin.mainHandler.post { plugin.emitEvent(event, payload) }
+        }
+
+        /**
+         * 通知被点击时由 MainActivity 调用，插件已就绪就立刻推事件，否则攒成一次性标记
+         */
+        @JvmStatic
+        fun onOpenRequested() {
+            val plugin = instance
+            if (plugin == null) {
+                pendingOpen = true
+                return
+            }
+            plugin.mainHandler.post { plugin.dispatchOpenRequest() }
+        }
+    }
+
+    override fun load() {
+        instance = this
+    }
+
+    override fun handleOnDestroy() {
+        if (instance === this) instance = null
+    }
+
+    /**
+     * 有监听才推，避免下载过程中把事件堆在桥接队列里
+     * @param event - 事件名
+     * @param payload - 事件数据
+     */
+    private fun emitEvent(event: String, payload: JSObject) {
+        if (!hasListeners(event)) return
+        notifyListeners(event, payload)
+    }
+
+    /**
+     * 推送 openProgress；渲染层还没监听就退回一次性标记
+     */
+    private fun dispatchOpenRequest() {
+        if (!hasListeners(EVENT_OPEN_PROGRESS)) {
+            pendingOpen = true
+            return
+        }
+        pendingOpen = false
+        notifyListeners(EVENT_OPEN_PROGRESS, JSObject())
+    }
+
+    /**
+     * 当前设备首选 ABI
+     * @returns 形如 arm64-v8a 的 ABI 名
+     */
+    @PluginMethod
+    fun getAbi(call: PluginCall) {
+        val abi = Build.SUPPORTED_ABIS.firstOrNull() ?: "arm64-v8a"
+        call.resolve(JSObject().put("abi", abi))
+    }
+
+    /**
+     * 读取持久化的下载状态，进程重建后也能拿到上次结果
+     * @returns UpdateNativeState
+     */
+    @PluginMethod
+    fun getState(call: PluginCall) {
+        call.resolve(SplayerUpdateStore.load(context).toJSObject())
+    }
+
+    /**
+     * 启动下载，候选地址按传入顺序逐个尝试
+     *
+     * 已经在下载时重复调用会取消旧任务重下
+     * @param call - 参数 urls / fileName / expectedSize
+     * @returns 立即 resolve 当前状态，progress 事件后续推送
+     */
+    @PluginMethod
+    fun startDownload(call: PluginCall) {
+        val urls = call.getArray("urls")?.let { array ->
+            (0 until array.length()).mapNotNull { index ->
+                array.optString(index).takeIf { it.isNotBlank() }
+            }
+        }.orEmpty()
+        if (urls.isEmpty()) {
+            call.reject("缺少候选下载地址")
+            return
+        }
+        val fileName = safeFileName(call.getString("fileName"))
+        if (fileName == null) {
+            call.reject("缺少安装包文件名")
+            return
+        }
+        val expectedSize = call.getLong("expectedSize") ?: 0L
+        val spec = UpdateDownloadSpec(urls, fileName, expectedSize)
+        val initial = UpdateState(
+            phase = UpdatePhase.DOWNLOADING,
+            fileName = fileName,
+            total = expectedSize,
+        )
+        SplayerUpdateStore.save(context, initial)
+        try {
+            SplayerUpdateService.start(context, spec)
+        } catch (error: Exception) {
+            // Android 12+ 后台起前台服务会被拒，这里直接把状态置错，别让界面一直等
+            Log.w(TAG, "启动更新下载服务失败：${error.message}")
+            val message = error.message?.takeIf { it.isNotBlank() } ?: "无法启动下载服务"
+            val failed = initial.copy(phase = UpdatePhase.ERROR, error = message)
+            SplayerUpdateStore.save(context, failed)
+            call.reject(message, message, failed.toJSObject())
+            return
+        }
+        call.resolve(initial.toJSObject())
+    }
+
+    /**
+     * 拉起系统安装器安装已下载的安装包
+     * @returns ok 与可读错误
+     */
+    @PluginMethod
+    fun install(call: PluginCall) {
+        val state = SplayerUpdateStore.load(context)
+        // 已经装过一次（phase 变成 installing）后用户取消安装仍要能重试，所以只看安装包是否还在
+        val apk = resolveApk(state)
+        if (state.phase == UpdatePhase.DOWNLOADING || apk == null) {
+            call.resolve(result(false, "还没有下载完成的安装包"))
+            return
+        }
+        if (!apk.exists()) {
+            call.resolve(result(false, "安装包已不存在，请重新下载"))
+            return
+        }
+        if (!context.packageManager.canRequestPackageInstalls()) {
+            call.resolve(result(false, "请先允许本应用安装未知应用"))
+            return
+        }
+        val uri = try {
+            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", apk)
+        } catch (error: Exception) {
+            call.resolve(result(false, "无法读取安装包：${error.message ?: "未知错误"}"))
+            return
+        }
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        if (!resolveInstaller(intent)) {
+            call.resolve(result(false, "系统没有可用的安装器"))
+            return
+        }
+        try {
+            context.startActivity(intent)
+        } catch (error: ActivityNotFoundException) {
+            call.resolve(result(false, "没有找到可处理安装的应用"))
+            return
+        } catch (error: Exception) {
+            call.resolve(result(false, "无法打开安装器：${error.message ?: "未知错误"}"))
+            return
+        }
+        SplayerUpdateStore.save(
+            context,
+            state.copy(phase = UpdatePhase.INSTALLING, error = null),
+        )
+        // 安装器已拉起，把 installing 也广播出去，进度窗口不用再轮询 getState
+        emitToJs(EVENT_PROGRESS, SplayerUpdateStore.load(context).toJSObject())
+        call.resolve(JSObject().put("ok", true).put("error", JSONObject.NULL))
+    }
+
+    /**
+     * 取走「用户点了下载通知」的一次性标记
+     * @returns open 为 true 表示需要打开进度窗口
+     */
+    @PluginMethod
+    fun consumeOpenRequest(call: PluginCall) {
+        val open = pendingOpen
+        pendingOpen = false
+        call.resolve(JSObject().put("open", open))
+    }
+
+    /**
+     * 定位待安装的安装包，优先用持久化路径，缺失时按文件名回落到 updates 目录
+     * @param state - 当前下载状态
+     * @returns 安装包文件，定位不到返回 null
+     */
+    private fun resolveApk(state: UpdateState): File? {
+        state.filePath?.takeIf { it.isNotBlank() }?.let { path -> return File(path) }
+        val name = state.fileName?.takeIf { it.isNotBlank() } ?: return null
+        return File(File(context.filesDir, UPDATE_DIR), name)
+    }
+
+    /**
+     * 判断系统里有没有能装 APK 的 Activity
+     * @param intent - 安装意图
+     * @returns 有可用安装器时为 true
+     */
+    private fun resolveInstaller(intent: Intent): Boolean {
+        val matches = context.packageManager.queryIntentActivities(
+            intent,
+            PackageManager.MATCH_DEFAULT_ONLY,
+        )
+        return matches.isNotEmpty()
+    }
+
+    /**
+     * 只保留文件名本身，防止渲染层传进来的名字带路径跳出 updates 目录
+     * @param raw - 渲染层给的文件名
+     * @returns 清洗后的文件名，为空时返回 null
+     */
+    private fun safeFileName(raw: String?): String? {
+        val name = raw?.let { File(it).name }?.trim()
+        return name?.takeIf { it.isNotBlank() && it != "." && it != ".." }
+    }
+
+    /**
+     * 组装 install 的返回结构
+     * @param ok - 是否成功
+     * @param error - 失败原因
+     * @returns 返回给 JS 的对象
+     */
+    private fun result(ok: Boolean, error: String?): JSObject =
+        JSObject().put("ok", ok).put("error", error ?: JSONObject.NULL)
+}

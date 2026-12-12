@@ -70,8 +70,8 @@ export interface LibraryApi {
   getRandomTracks: (limit: number) => Promise<IpcResponse<Track[]>>;
   /** 获取扫描状态 */
   isScanning: () => Promise<IpcResponse<boolean>>;
-  /** 弹出目录选择器，添加扫描目录 */
-  addScanDir: () => Promise<IpcResponse<string>>;
+  /** 添加扫描目录，传入 dir 时直接采用该目录，否则弹出目录选择器 */
+  addScanDir: (dir?: string) => Promise<IpcResponse<string>>;
   /** 移除扫描目录及其下曲目 */
   removeScanDir: (dir: string) => Promise<IpcResponse>;
   /** 获取已配置的扫描目录 */

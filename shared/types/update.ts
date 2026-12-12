@@ -19,6 +19,8 @@ export interface UpdateMeta {
   size: number;
   /** 检查结果对应的发布页，不随之后的通道变更推断 */
   releaseUrl: string;
+  /** 发布页原地址，缺失时由渲染层按版本号拼出 */
+  htmlUrl?: string;
 }
 
 /** 当前安装形式支持的更新方式 */
@@ -33,6 +35,10 @@ export interface UpdateState {
   mode: UpdateMode;
   meta: UpdateMeta | null;
   percent: number;
+  /** 已下载字节数，应用内下载时有效 */
+  bytes?: number;
+  /** 安装包总字节数，未知为 0 */
+  total?: number;
   error: { source: UpdateErrorSource; message: string } | null;
 }
 
@@ -40,6 +46,8 @@ export interface UpdateEvent {
   state: UpdateState;
   notification?: "available" | "upToDate" | "downloaded" | "error";
   manual?: boolean;
+  /** 要求界面把进度窗口调到前台，如用户点了下载通知 */
+  openProgress?: boolean;
 }
 
 export interface UpdateApi {

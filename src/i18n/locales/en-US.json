@@ -13,9 +13,23 @@
     "goDownload": "Go to Download",
     "goStore": "Update in Store",
     "upToDate": "You're on the latest version",
-    "readyToast": "Update ready — restart to install",
+    "readyToast": "Update ready — install when you're ready",
     "failed": "Update failed, please try again later",
-    "installing": "Starting installer"
+    "installing": "Installing",
+    "downloadingTitle": "Downloading Update",
+    "downloadedTitle": "Update Downloaded",
+    "installingTitle": "Installing Update",
+    "downloadFailedTitle": "Update Download Failed",
+    "bytesProgress": "{done} / {total}",
+    "retryDownload": "Retry Download",
+    "backgroundHint": "Downloading continues in the background — you can close this window",
+    "continueInBackground": "Continue in Background",
+    "installHint": "Download complete — tap Install to continue",
+    "install": "Install",
+    "openProgress": "Download progress",
+    "notesTitle": "Release Notes",
+    "releasePage": "Release Page",
+    "ignore": "Ignore This Version"
   },
   "agreement": {
     "meta": "Version 1.0 · Effective January 1, 2026",
@@ -340,7 +354,6 @@
       "builtinMic": "Default mic",
       "externalMic": "External microphone",
       "micFallback": "Microphone {index}",
-      "current": "Current device",
       "selected": "Selected",
       "page": "Page {page}",
       "prevPage": "Previous page",
@@ -922,7 +935,10 @@
     "removeFolderConfirm": "Removing this directory will delete its songs from the library!",
     "nestedHint": "Folder is nested with an existing one; skipped",
     "loadMore": "Load more",
-    "folderExists": "This folder is already in the library"
+    "folderExists": "This folder is already in the library",
+    "folderAdded": "Added",
+    "addFolderEmpty": "No other addable folders found; pick one with the system selector below",
+    "addFolderPicker": "Add with system selector"
   },
   "settings": {
     "title": "Settings",
@@ -954,6 +970,7 @@
       "developers": "Developers",
       "community": "Community",
       "update": "Update",
+      "updateMirror": "Download Mirrors",
       "language": "Language",
       "playControl": "Playback Control",
       "playBehavior": "Playback Behavior",
@@ -1018,11 +1035,14 @@
       "updateFailed": "Failed to check for updates",
       "openRelease": "Download",
       "officialSite": "Official Site",
+      "qq": "QQ Group",
+      "studio": "Liuye Studio",
       "showMore": "More Contributors",
       "collapse": "Collapse",
       "commit": "Commit",
       "date": "Date",
       "appVersion": "App Version",
+      "ignoredVersion": "Ignored version v{version}",
       "windowsDeveloper": "SPlayer-Next Windows Developer",
       "windowsDeveloperRole": "Creator of the upstream Windows desktop app",
       "dependencies": {
@@ -2122,6 +2142,16 @@
       "beta": "Beta Preview",
       "nightly": "Nightly Build"
     },
+    "updateMirror": {
+      "label": "Download Mirrors",
+      "description": "Proxy prefixes used to speed up installer downloads. Leave empty to use GitHub directly.",
+      "hint": "Tried in order and falls back to the original GitHub URL. Update checks use the same list.",
+      "placeholder": "https://ghfast.top/",
+      "add": "Add",
+      "empty": "No mirror configured, downloads go straight to GitHub",
+      "restore": "Restore Defaults",
+      "button": "Configure Mirrors"
+    },
     "showPerformanceMonitor": {
       "label": "Performance Monitor",
       "description": "Floating widget showing FPS / frame time / memory. Click to switch"
@@ -2372,33 +2402,6 @@
       "installWarning": "Plugin installed but failed to load: {reason}",
       "uninstall": "Uninstall",
       "configSubtitle": "Plugin settings",
-      "test": {
-        "menu": "Test",
-        "title": "Plugin test",
-        "subtitle": "Probes each source once and records its quality and latency",
-        "run": "Run again",
-        "running": "Testing",
-        "supportSearch": "Searchable",
-        "noSearch": "No search",
-        "latency": "Source latency",
-        "testing": "Testing…",
-        "skipSearch": "Not testable",
-        "quality": "Quality",
-        "qualityName": {
-          "hiRes": "Hi-Res",
-          "lossless": "Lossless",
-          "hq": "HQ",
-          "sq": "SQ",
-          "lq": "LQ"
-        },
-        "summary": "{ok} / {total} sources responding",
-        "noSearchableSources": "This plugin declared no testable source",
-        "noSources": "This plugin reported no sources",
-        "reason": {
-          "timeout": "Connection timed out",
-          "unknown": "Request failed"
-        }
-      },
       "uninstallConfirmTitle": "Uninstall Plugin",
       "uninstallConfirm": "Are you sure you want to uninstall \"{name}\"? This action cannot be undone.",
       "uninstallSuccess": "Plugin uninstalled",

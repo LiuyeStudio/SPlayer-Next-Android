@@ -214,17 +214,11 @@ const start = (): void => {
                   class="size-4 shrink-0"
                   :class="source.id === item.id ? 'text-primary' : 'text-on-surface-variant/70'"
                 />
-                <div class="min-w-0 flex-1 text-left">
-                  <p class="line-clamp-1 text-xs font-medium leading-4 text-on-surface">
-                    {{ item.label }}
-                  </p>
-                  <p
-                    v-if="item.deviceId"
-                    class="line-clamp-1 text-[10px] leading-3 text-on-surface-variant/50"
-                  >
-                    {{ t("recognition.source.current") }}
-                  </p>
-                </div>
+                <p
+                  class="line-clamp-1 min-w-0 flex-1 text-left text-xs font-medium leading-4 text-on-surface"
+                >
+                  {{ item.label }}
+                </p>
                 <IconLucideCheck
                   v-if="source.id === item.id"
                   class="size-3.5 shrink-0 text-primary"

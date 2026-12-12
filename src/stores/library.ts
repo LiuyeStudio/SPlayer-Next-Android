@@ -165,10 +165,13 @@ export const useLibraryStore = defineStore("library", () => {
     await startScan(false);
   };
 
-  /** 添加扫描目录 */
-  const addScanDir = async (): Promise<{ success: boolean; error?: string }> => {
-    const res = await window.api.library.addScanDir();
-    // 嵌套目录由主进程在写入前拒绝，成功才同步到本地列表
+  /**
+   * 添加扫描目录
+   * @param dir - 已选定的目录地址，缺省时拉起系统目录选择器
+   */
+  const addScanDir = async (dir?: string): Promise<{ success: boolean; error?: string }> => {
+    const res = await window.api.library.addScanDir(dir);
+    // 嵌套目录与重复目录由主进程在写入前拒绝，成功才同步到本地列表
     if (res.success) {
       scanDirs.value = [...scanDirs.value, res.data as string];
     }

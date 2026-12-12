@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { DownloadTask, DownloadStatus } from "@shared/types/download";
-import type { Track } from "@shared/types/player";
+import { ErrorCode } from "@shared/types/errors";
 import { useMediaStore } from "@/stores/media";
 import { useStatusStore } from "@/stores/status";
 import { useDownloadStore } from "@/stores/download";
@@ -8,12 +8,13 @@ import { useDownload } from "@/composables/useDownload";
 import { dialog } from "@/composables/useDialog";
 import { platform } from "@/platform/capabilities";
 import {
-  resolveDownloadPath,
+  buildDownloadQueue,
   resolveDownloadTarget,
 } from "@/platform/android/adapters/downloadsApi";
 import { openStorageTarget } from "@/platform/android/core/storage-dir";
 import { isLosslessQuality, getQualityLabel } from "@/utils/quality";
 import { formatTime } from "@/utils/time";
+import { handleError } from "@/utils/errors";
 import { formatFileSize } from "@/utils/format";
 import * as player from "@/core/player";
 import IconLucideLoaderCircle from "~icons/lucide/loader-circle";
@@ -65,14 +66,6 @@ const sizeText = (task: DownloadTask): string => {
   return bytes > 0 ? formatFileSize(bytes) : "";
 };
 
-/** 已完成任务 → 可播本地 Track（播放下载下来的文件而非重新联网） */
-const toLocalTrack = async (task: DownloadTask): Promise<Track> => ({
-  ...task.track,
-  source: "local",
-  path: (await resolveDownloadPath(task.filePath!)) ?? task.filePath!,
-  id: task.filePath!,
-});
-
 /** 可播放队列（已完成且有文件） */
 const playableTasks = computed(() => props.tasks.filter(isDone));
 
@@ -82,10 +75,14 @@ const isPlaying = (task: DownloadTask): boolean =>
 
 /** 在可播放队列中定位并播放 */
 const playTask = async (task: DownloadTask): Promise<void> => {
-  const index = playableTasks.value.findIndex((item) => item.taskId === task.taskId);
-  if (index < 0) return;
-  const tracks = await Promise.all(playableTasks.value.map(toLocalTrack));
-  void player.playFrom(tracks, { startIndex: index });
+  if (!isDone(task)) return;
+  const queue = await buildDownloadQueue(playableTasks.value);
+  const index = queue.tasks.findIndex((item) => item.taskId === task.taskId);
+  if (index < 0) {
+    handleError(ErrorCode.FILE_NOT_FOUND);
+    return;
+  }
+  void player.playFrom(queue.tracks, { startIndex: index });
 };
 
 /** 序号位点击：正在播放则切换，否则播放 */
@@ -126,7 +123,12 @@ const confirmDelete = async (task: DownloadTask): Promise<void> => {
 /** 播放全部已完成（供下载页顶栏调用） */
 const playAll = async (): Promise<void> => {
   if (playableTasks.value.length === 0) return;
-  void player.playFrom(await Promise.all(playableTasks.value.map(toLocalTrack)));
+  const queue = await buildDownloadQueue(playableTasks.value);
+  if (queue.tracks.length === 0) {
+    handleError(ErrorCode.FILE_NOT_FOUND);
+    return;
+  }
+  void player.playFrom(queue.tracks);
 };
 
 defineExpose({ playAll });
@@ -145,11 +147,13 @@ defineExpose({ playAll });
     <template #header>
       <div class="pr-1.5">
         <div
-          class="flex items-center gap-3 pl-3 pr-6 mx-3 h-10 border-2 border-solid border-transparent text-sm text-on-surface-variant/60"
+          class="flex items-center gap-3 pl-3 pr-6 mx-3 h-10 border-2 border-solid border-transparent text-sm text-on-surface-variant/60 lt-compact:gap-2 lt-compact:pl-2 lt-compact:pr-2 lt-compact:mx-1"
         >
-          <div class="w-8 shrink-0 flex items-center justify-center"><span>#</span></div>
-          <div class="flex-1 min-w-0 px-1.5">{{ t("songList.title") }}</div>
-          <div class="w-32 shrink-0 whitespace-nowrap lt-compact:w-24">
+          <div class="w-8 shrink-0 flex items-center justify-center lt-compact:w-6">
+            <span>#</span>
+          </div>
+          <div class="flex-1 min-w-0 px-1.5 lt-compact:px-1">{{ t("songList.title") }}</div>
+          <div class="w-32 shrink-0 whitespace-nowrap lt-compact:w-14">
             {{ t("download.colStatus") }}
           </div>
           <div class="w-20 shrink-0 text-center whitespace-nowrap lt-compact:hidden">
@@ -158,7 +162,7 @@ defineExpose({ playAll });
           <div class="w-16 shrink-0 text-center whitespace-nowrap lt-compact:hidden">
             {{ t("songList.duration") }}
           </div>
-          <div class="w-20 shrink-0 text-center whitespace-nowrap">
+          <div class="w-20 shrink-0 text-center whitespace-nowrap lt-compact:w-18">
             {{ t("songList.actions") }}
           </div>
         </div>
@@ -166,15 +170,15 @@ defineExpose({ playAll });
     </template>
     <!-- 列表项 -->
     <template #default="{ item, index }: { item: DownloadTask; index: number }">
-      <div class="px-3 pb-3">
+      <div class="px-3 pb-3 lt-compact:px-1">
         <div
-          class="group flex items-center gap-3 pl-3 pr-6 h-19 rounded-xl border-2 border-solid transition-[background-color,border-color] duration-200"
+          class="group flex items-center gap-3 pl-3 pr-6 h-19 rounded-xl border-2 border-solid transition-[background-color,border-color] duration-200 lt-compact:gap-2 lt-compact:pl-2 lt-compact:pr-2"
           :class="rowClass(item)"
           @dblclick="isDone(item) ? playTask(item) : undefined"
         >
           <!-- 序号 / 状态图标 -->
           <div
-            class="w-8 shrink-0 flex items-center justify-center relative"
+            class="w-8 shrink-0 flex items-center justify-center relative lt-compact:w-6"
             :class="isPlaying(item) ? 'text-primary' : 'text-on-surface-variant'"
             @click.stop="onIndexClick(item)"
           >
@@ -205,24 +209,24 @@ defineExpose({ playAll });
             </template>
           </div>
           <!-- 信息 -->
-          <div class="flex-1 min-w-0 flex items-center gap-3">
-            <SImg :src="item.track.cover" class="size-12 rounded-lg shrink-0" />
+          <div class="flex-1 min-w-0 flex items-center gap-3 lt-compact:gap-2">
+            <SImg :src="item.track.cover" class="size-12 rounded-lg shrink-0 lt-compact:size-10" />
             <div class="flex-1 min-w-0">
-              <div class="flex items-baseline gap-1.5 min-w-0">
+              <div class="flex items-start gap-1.5 min-w-0">
                 <span
-                  class="text-base font-medium truncate"
+                  class="flex-1 min-w-0 text-base font-medium leading-tight line-clamp-2 break-words lt-compact:text-sm"
                   :class="isPlaying(item) ? 'text-primary' : ''"
                 >
                   {{ item.track.title }}
                 </span>
                 <IconLucideTriangleAlert
                   v-if="item.tagWarning"
-                  class="size-3.5 shrink-0 self-center text-amber-500"
+                  class="size-3.5 shrink-0 mt-0.5 text-amber-500"
                   :title="t('download.tagWarning')"
                 />
               </div>
               <div
-                class="text-sm mt-1 truncate flex items-center gap-1"
+                class="text-sm mt-1 flex min-w-0 items-center gap-1 lt-compact:text-xs"
                 :class="isPlaying(item) ? 'text-primary/70' : 'text-on-surface-variant'"
               >
                 <STag
@@ -234,12 +238,12 @@ defineExpose({ playAll });
                 >
                   {{ getQualityLabel(item.track.quality) }}
                 </STag>
-                <span class="truncate">{{ artistText(item) }}</span>
+                <span class="truncate min-w-0">{{ artistText(item) }}</span>
               </div>
             </div>
           </div>
           <!-- 进度 / 状态 -->
-          <div class="w-32 shrink-0 lt-compact:w-24">
+          <div class="w-32 shrink-0 lt-compact:w-14">
             <div v-if="item.status === 'downloading'" class="flex flex-col gap-1.5">
               <div
                 class="h-1.5 w-full rounded-full bg-on-surface/10 overflow-hidden lt-compact:h-2.5"
@@ -253,7 +257,7 @@ defineExpose({ playAll });
                 {{ percent(item) }}%
               </span>
             </div>
-            <span v-else class="text-sm text-on-surface-variant/60">
+            <span v-else class="text-sm text-on-surface-variant/60 lt-compact:text-xs">
               {{ t(STATUS_KEY[item.status]) }}
             </span>
           </div>
@@ -271,7 +275,10 @@ defineExpose({ playAll });
             {{ item.track.duration ? formatTime(item.track.duration) : "—" }}
           </div>
           <!-- 操作 -->
-          <div class="w-20 shrink-0 flex items-center justify-center gap-1" @click.stop>
+          <div
+            class="w-20 shrink-0 flex items-center justify-center gap-1 lt-compact:w-18"
+            @click.stop
+          >
             <SButton
               v-if="item.status === 'queued' || item.status === 'downloading'"
               variant="ghost"

@@ -7,6 +7,10 @@ import { useLibraryStore } from "@/stores/library";
 import { usePlaylistStore } from "@/stores/playlist";
 import { toast } from "@/composables/useToast";
 import { ErrorCode } from "@shared/types/errors";
+import {
+  listScanDirCandidates,
+  type ScanDirCandidate,
+} from "@/platform/android/adapters/libraryIndex";
 import SongList from "@/components/list/SongList.vue";
 import { useBatchToggle } from "@/composables/useBatchToggle";
 import * as player from "@/core/player";
@@ -97,20 +101,71 @@ const handlePlayAll = (): void => {
   player.playFrom(selectedTracks.value);
 };
 
-/** 在文件夹页直接添加扫描目录，成功后跑增量扫描把新曲目并入树 */
-const addingFolder = ref(false);
+/** 在文件夹页添加扫描目录：先列出候选目录，再按需加入或交给系统选择器 */
+const addOpen = ref(false);
+const candidates = ref<ScanDirCandidate[]>([]);
+const candidatesLoading = ref(false);
+/** 正在通过系统选择器添加 */
+const pickingFolder = ref(false);
+/** 正在加入的候选目录地址，用于单条 loading */
+const addingDir = ref("");
 
-const handleAddFolder = async (): Promise<void> => {
-  if (addingFolder.value) return;
-  addingFolder.value = true;
+/** 拉取可添加的候选目录 */
+const loadCandidates = async (): Promise<void> => {
+  candidatesLoading.value = true;
+  try {
+    candidates.value = await listScanDirCandidates();
+  } finally {
+    candidatesLoading.value = false;
+  }
+};
+
+/** 打开添加目录弹窗并刷新候选 */
+const openAddDialog = (): void => {
+  addOpen.value = true;
+  loadCandidates();
+};
+
+/** 加入候选目录，成功后关闭弹窗并跑一次全量扫描把新曲目并入树 */
+const handleAddCandidate = async (candidate: ScanDirCandidate): Promise<void> => {
+  if (candidate.added || addingDir.value) return;
+  addingDir.value = candidate.uri;
+  try {
+    const res = await libraryStore.addScanDir(candidate.uri);
+    if (res.success) {
+      addOpen.value = false;
+      libraryStore.startScan(false);
+      return;
+    }
+    // 重复与嵌套都是静默忽略，只刷新候选让列表反映最新状态
+    if (res.error === ErrorCode.SCAN_DIR_EXISTS || res.error === ErrorCode.SCAN_DIR_NESTED) {
+      await loadCandidates();
+      return;
+    }
+    if (res.error && res.error !== ErrorCode.SCAN_DIR_NOT_SELECTED) toast.error(res.error);
+  } finally {
+    addingDir.value = "";
+  }
+};
+
+/** 用系统选择器添加候选列表之外的目录，重复选择同样静默忽略 */
+const handleSystemPicker = async (): Promise<void> => {
+  if (pickingFolder.value) return;
+  pickingFolder.value = true;
   try {
     const res = await libraryStore.addScanDir();
-    if (res.success) libraryStore.startScan(false);
-    else if (res.error === ErrorCode.SCAN_DIR_EXISTS) toast.warning(t("library.folderExists"));
-    else if (res.error === ErrorCode.SCAN_DIR_NESTED) toast.warning(t("library.nestedHint"));
-    else if (res.error !== ErrorCode.SCAN_DIR_NOT_SELECTED && res.error) toast.error(res.error);
+    if (res.success) {
+      addOpen.value = false;
+      libraryStore.startScan(false);
+      return;
+    }
+    if (res.error === ErrorCode.SCAN_DIR_EXISTS || res.error === ErrorCode.SCAN_DIR_NESTED) {
+      await loadCandidates();
+      return;
+    }
+    if (res.error && res.error !== ErrorCode.SCAN_DIR_NOT_SELECTED) toast.error(res.error);
   } finally {
-    addingFolder.value = false;
+    pickingFolder.value = false;
   }
 };
 
@@ -201,7 +256,7 @@ onMounted(async () => {
           </SButton>
           <button
             type="button"
-            class="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-1 py-1 text-left transition-colors duration-150 hover:bg-on-surface/6 active:bg-on-surface/10"
+            class="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-1 py-1 text-left"
             @click="openFolder"
           >
             <IconLucideFolderOpen class="size-4 shrink-0 text-primary" />
@@ -223,6 +278,17 @@ onMounted(async () => {
               class="size-4 shrink-0 text-on-surface-variant/50"
             />
           </button>
+          <SButton
+            v-if="viewMode === 'songs'"
+            variant="secondary"
+            circle
+            size="small"
+            :aria-label="t('common.back')"
+            :title="t('common.back')"
+            @click="backToTree"
+          >
+            <template #icon><IconLucideArrowLeft /></template>
+          </SButton>
         </div>
       </div>
       <!-- 文件夹列表 -->
@@ -256,25 +322,13 @@ onMounted(async () => {
             </template>
           </STree>
         </div>
-        <SButton
-          class="shrink-0"
-          variant="secondary"
-          :loading="addingFolder"
-          block
-          @click="handleAddFolder"
-        >
+        <SButton class="shrink-0" variant="secondary" block @click="openAddDialog">
           <template #icon><IconLucideFolderPlus /></template>
           {{ t("library.addFolder") }}
         </SButton>
       </div>
       <!-- 该文件夹内的音乐 -->
       <div v-else class="flex min-h-0 flex-1 flex-col">
-        <div class="shrink-0 px-3 pb-2">
-          <SButton variant="secondary" size="small" round @click="backToTree">
-            <template #icon><IconLucideArrowLeft /></template>
-            {{ t("common.back") }}
-          </SButton>
-        </div>
         <div class="min-h-0 flex-1 min-w-0">
           <SongList
             v-if="selectedTracks.length > 0"
@@ -306,6 +360,52 @@ onMounted(async () => {
         </SButton>
       </div>
     </div>
+    <!-- 添加目录：从设备候选目录里选，已添加的条目不可选 -->
+    <SDialog v-model:open="addOpen" :title="t('library.addFolder')" width="420px">
+      <template #default>
+        <div v-if="candidatesLoading" class="flex justify-center py-6">
+          <SLoading class="size-5 text-primary" />
+        </div>
+        <div v-else-if="candidates.length > 0" class="flex flex-col gap-1">
+          <button
+            v-for="candidate in candidates"
+            :key="candidate.id"
+            type="button"
+            class="flex items-center gap-2 rounded-lg px-2 py-2 text-left disabled:opacity-60"
+            :class="candidate.added ? '' : 'hover:bg-on-surface/6 active:bg-on-surface/10'"
+            :disabled="candidate.added || !!addingDir"
+            @click="handleAddCandidate(candidate)"
+          >
+            <IconLucideFolder class="size-4 shrink-0 text-on-surface-variant/70" />
+            <span class="min-w-0 flex-1 truncate text-sm">{{ candidate.label }}</span>
+            <SLoading v-if="addingDir === candidate.uri" class="size-4 text-primary" />
+            <span
+              v-else-if="candidate.added"
+              class="shrink-0 rounded-md bg-on-surface/6 px-1.5 py-0.5 text-xs text-on-surface-variant/60"
+            >
+              {{ t("library.folderAdded") }}
+            </span>
+          </button>
+        </div>
+        <p v-else class="py-6 text-center text-sm text-on-surface-variant/50">
+          {{ t("library.addFolderEmpty") }}
+        </p>
+      </template>
+      <template #footer="{ close }">
+        <SButton
+          variant="tertiary"
+          size="small"
+          :loading="pickingFolder"
+          @click="handleSystemPicker"
+        >
+          <template #icon><IconLucideFolderPlus /></template>
+          {{ t("library.addFolderPicker") }}
+        </SButton>
+        <SButton variant="secondary" size="small" @click="close">
+          {{ t("common.cancel") }}
+        </SButton>
+      </template>
+    </SDialog>
     <PlaylistCreateDialog
       v-model:open="createOpen"
       mode="local"

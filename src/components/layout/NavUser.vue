@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useUserStore } from "@/stores/user";
+import { useUpdateStore } from "@/stores/update";
 import { dialog } from "@/composables/useDialog";
 import { toast } from "@/composables/useToast";
 import vipImg from "@/assets/images/vip.png";
@@ -10,6 +11,7 @@ import IconLucideUserRound from "~icons/lucide/user-round";
 const { t } = useI18n();
 const router = useRouter();
 const user = useUserStore();
+const update = useUpdateStore();
 
 const loginOpen = ref(false);
 const popoverOpen = ref(false);
@@ -79,6 +81,25 @@ const handleLogout = async (): Promise<void> => {
 </script>
 
 <template>
+  <span v-if="update.downloadIconVisible" class="app-no-drag relative shrink-0">
+    <SButton
+      variant="tertiary"
+      circle
+      :size="40"
+      :icon-size="20"
+      :title="t('update.openProgress')"
+      @click="update.openProgress()"
+    >
+      <template #icon><IconLucideDownload /></template>
+    </SButton>
+    <span
+      v-if="update.phase === 'downloading'"
+      class="pointer-events-none absolute -top-0.5 -right-0.5 rounded-full bg-primary px-1 text-[10px] font-semibold leading-4 text-on-primary tabular-nums"
+    >
+      {{ update.percent }}%
+    </span>
+  </span>
+
   <SPopover
     v-if="user.isLoggedIn"
     v-model:open="popoverOpen"

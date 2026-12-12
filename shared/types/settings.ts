@@ -442,6 +442,10 @@ export interface AppUpdateSettings {
   autoCheck: boolean;
   /** 更新通道：stable 正式通道 / beta 预览通道 / nightly 持续构建通道 */
   channel: UpdateChannel;
+  /** 安装包下载加速地址前缀，按顺序尝试，留空则直连 GitHub */
+  mirrors: string[];
+  /** 用户点「忽略」的版本号，启动时的静默检查跳过它，空串表示不忽略 */
+  ignoredVersion: string;
 }
 
 /** 播放日志上报协议 */

@@ -21,12 +21,12 @@ import {
   pickStorageDirectory,
   removeStorageEntry,
   resolveStorageEntry,
-  storageEntryUrl,
   writeStorageText,
 } from "../core/storage-dir";
 import { httpPlugin } from "../plugins/http";
 import { storePlugin } from "../plugins/store";
 import { dataFilePath, readDataJson, renderablePath, writeDataJson } from "./dataStore";
+import { writeDownloadTags } from "./downloadTags";
 
 /** 下载记录文件结构，落盘为 downloads.json */
 interface DownloadFile {
@@ -49,7 +49,7 @@ const STORAGE_PATH_PREFIX = "tree:";
 const STORAGE_PATH_SEPARATOR = "|";
 
 /** 任务记录里的外部目录条目 */
-interface StoragePath {
+export interface StoragePath {
   /** 目录根，SAF 树或 MediaStore 根 */
   dir: string;
   /** 目录内的相对路径，以 / 分隔 */
@@ -153,7 +153,7 @@ const isExternalDir = (dir: string): boolean => isTreeUri(dir) || isMediaStoreRo
  * @param relativePath - 目录内的相对路径，以 / 分隔
  * @returns 形如 `tree:content://…|歌手/歌名.mp3` 的编码路径
  */
-const encodeStoragePath = (dir: string, relativePath: string): string =>
+export const encodeStoragePath = (dir: string, relativePath: string): string =>
   `${STORAGE_PATH_PREFIX}${dir}${STORAGE_PATH_SEPARATOR}${relativePath}`;
 
 /**
@@ -163,7 +163,7 @@ const encodeStoragePath = (dir: string, relativePath: string): string =>
  * @param path - 任务记录里的路径
  * @returns 拆出的目录根与相对路径，普通路径为 null
  */
-const decodeStoragePath = (path: string): StoragePath | null => {
+export const decodeStoragePath = (path: string): StoragePath | null => {
   if (!path.startsWith(STORAGE_PATH_PREFIX)) return null;
   const body = path.slice(STORAGE_PATH_PREFIX.length);
   const index = body.indexOf(STORAGE_PATH_SEPARATOR);
@@ -232,14 +232,23 @@ const removeFile = async (path: string): Promise<void> => {
 
 /**
  * 取已落盘文件的可播放地址
+ *
+ * 外部目录条目必须返回原始 content 地址：播放器与 SAF 读取都只认原生 uri，
+ * 一旦包装成 WebView 的 `_capacitor_content_` 地址，原生还原时会丢掉 authority 导致打不开
  * @param path - 任务记录里的路径
  * @returns 可播放地址，文件缺失时为 null
  */
 const fileUrl = async (path: string): Promise<string | null> => {
   const storage = decodeStoragePath(path);
   if (!storage) return (await fileExists(path)) ? renderablePath(path) : null;
-  const entry = await resolveStorageEntry(storage.dir, storage.relativePath);
-  return entry ? storageEntryUrl(entry.uri) : null;
+  try {
+    const entry = await resolveStorageEntry(storage.dir, storage.relativePath);
+    return entry?.uri ?? null;
+  } catch (error) {
+    // 目录授权被撤销时原生会直接报错，保留日志方便定位，不能静默当成文件不存在
+    console.warn("[download] 解析外部目录文件失败", path, error);
+    return null;
+  }
 };
 
 /**
@@ -261,8 +270,54 @@ export const resolveDownloadPath = (path: string): Promise<string | null> => fil
 export const resolveDownloadTarget = async (path: string): Promise<string | null> => {
   const storage = decodeStoragePath(path);
   if (!storage) return (await fileExists(path)) ? path : null;
-  const entry = await resolveStorageEntry(storage.dir, storage.relativePath);
-  return entry?.uri ?? null;
+  try {
+    const entry = await resolveStorageEntry(storage.dir, storage.relativePath);
+    return entry?.uri ?? null;
+  } catch (error) {
+    console.warn("[download] 解析外部目录条目失败", path, error);
+    return null;
+  }
+};
+
+/**
+ * 把已完成任务映射成可播本地音轨，播放落盘文件而不是重新联网
+ * @param task - 已完成任务
+ * @returns 可播音轨，音频文件已失效时为 null
+ */
+export const downloadTaskTrack = async (task: DownloadTask): Promise<Track | null> => {
+  if (!task.filePath) return null;
+  const path = await fileUrl(task.filePath);
+  if (!path) {
+    console.warn("[download] 已完成任务的音频文件已失效", task.taskId, task.filePath);
+    return null;
+  }
+  return { ...task.track, source: "local", path, id: task.filePath };
+};
+
+/** 下载播放队列：可播音轨与一一对应的已完成任务 */
+export interface DownloadQueue {
+  /** 可播本地音轨 */
+  tracks: Track[];
+  /** 与音轨一一对应的已完成任务 */
+  tasks: DownloadTask[];
+}
+
+/**
+ * 把已完成任务批量映射成播放队列，跳过音频文件已失效的条目
+ * @param tasks - 已完成任务
+ * @returns 可播队列，任务顺序与传入顺序一致
+ */
+export const buildDownloadQueue = async (tasks: DownloadTask[]): Promise<DownloadQueue> => {
+  const resolved = await Promise.all(
+    tasks.map(async (task) => ({ task, track: await downloadTaskTrack(task) })),
+  );
+  const queue: DownloadQueue = { tracks: [], tasks: [] };
+  for (const item of resolved) {
+    if (!item.track) continue;
+    queue.tracks.push(item.track);
+    queue.tasks.push(item.task);
+  }
+  return queue;
 };
 
 /**
@@ -421,6 +476,8 @@ const runRequest = async (req: DownloadRequest, record: DownloadTask): Promise<v
       return;
     }
     if (!response.savedPath) throw new Error("DOWNLOAD_SAVE_FAILED");
+    // 标签就地写进临时文件，随后的目录提交只会复制已带标签的文件，不必回读音频
+    const tagsWritten = await writeDownloadTags(response.savedPath, req);
     const filePath = await commitDownload(dir, downloadRelativePath(req), response.savedPath);
     if (req.tagOptions.writeLrc && req.lyricText) {
       await writeLyricFile(filePath, req.lyricText);
@@ -430,6 +487,7 @@ const runRequest = async (req: DownloadRequest, record: DownloadTask): Promise<v
       status: "done",
       received: downloading.total,
       filePath,
+      tagWarning: tagsWritten ? undefined : true,
       finishedAt: Date.now(),
     };
     replaceTask(finished);

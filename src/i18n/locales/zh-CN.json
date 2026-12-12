@@ -13,9 +13,23 @@
     "goDownload": "前往下载页",
     "goStore": "前往商店更新",
     "upToDate": "已是最新版本",
-    "readyToast": "更新已就绪，可重启安装",
+    "readyToast": "更新已就绪，可安装",
     "failed": "更新失败，请稍后重试",
-    "installing": "正在启动安装程序"
+    "installing": "正在安装",
+    "downloadingTitle": "正在下载更新",
+    "downloadedTitle": "更新已下载",
+    "installingTitle": "正在安装更新",
+    "downloadFailedTitle": "更新下载失败",
+    "bytesProgress": "{done} / {total}",
+    "retryDownload": "重试下载",
+    "backgroundHint": "下载在后台继续，可关闭窗口",
+    "continueInBackground": "后台继续",
+    "installHint": "下载完成，点击「安装」继续",
+    "install": "安装",
+    "openProgress": "下载进度",
+    "notesTitle": "更新说明",
+    "releasePage": "发布页",
+    "ignore": "忽略此版本"
   },
   "agreement": {
     "meta": "版本 1.0 · 生效日期 2026 年 1 月 1 日",
@@ -340,7 +354,6 @@
       "builtinMic": "默认麦克风",
       "externalMic": "外接麦克风",
       "micFallback": "麦克风 {index}",
-      "current": "当前设备",
       "selected": "已选中",
       "page": "第 {page} 页",
       "prevPage": "上一页",
@@ -922,7 +935,10 @@
     "removeFolderConfirm": "移除该目录后，其中的歌曲将从音乐库中删除！",
     "nestedHint": "该目录与已添加目录嵌套，已自动跳过",
     "loadMore": "加载更多",
-    "folderExists": "该文件夹已在曲库中"
+    "folderExists": "该文件夹已在曲库中",
+    "folderAdded": "已添加",
+    "addFolderEmpty": "没有发现其他可添加的目录，可用下方系统选择器选择",
+    "addFolderPicker": "使用系统选择器添加"
   },
   "settings": {
     "title": "设置",
@@ -954,6 +970,7 @@
       "developers": "开发人员",
       "community": "社区与资讯",
       "update": "更新",
+      "updateMirror": "下载加速",
       "language": "语言",
       "playControl": "播放控制",
       "playBehavior": "播放行为",
@@ -1018,11 +1035,14 @@
       "updateFailed": "检查更新失败",
       "openRelease": "前往下载",
       "officialSite": "官方网站",
+      "qq": "QQ 群",
+      "studio": "流叶科技工作室",
       "showMore": "更多贡献者",
       "collapse": "收起",
       "commit": "提交",
       "date": "日期",
       "appVersion": "应用版本",
+      "ignoredVersion": "已忽略版本 v{version}",
       "windowsDeveloper": "SPlayer-Next Windows 开发人员",
       "windowsDeveloperRole": "上游 Windows 桌面版创作者",
       "dependencies": {
@@ -2122,6 +2142,16 @@
       "beta": "Beta 预览版",
       "nightly": "Nightly 持续构建"
     },
+    "updateMirror": {
+      "label": "下载加速地址",
+      "description": "用于国内加速下载安装包，留空则直连 GitHub",
+      "hint": "按顺序尝试，全部失败后回退到 GitHub 原始地址；检查更新同样会使用这些地址",
+      "placeholder": "https://ghfast.top/",
+      "add": "添加",
+      "empty": "未配置加速地址，将直连 GitHub",
+      "restore": "恢复默认",
+      "button": "配置加速地址"
+    },
     "showPerformanceMonitor": {
       "label": "性能监视器",
       "description": "悬浮显示 FPS / 帧时间 / 内存占用，点击切换指标"
@@ -2372,33 +2402,6 @@
       "installWarning": "插件已安装，但加载失败：{reason}",
       "uninstall": "卸载",
       "configSubtitle": "插件配置",
-      "test": {
-        "menu": "测试",
-        "title": "插件测试",
-        "subtitle": "逐个音源探测一次，记录各平台的音质与延时",
-        "run": "重新测试",
-        "running": "测试中",
-        "supportSearch": "支持搜索",
-        "noSearch": "不支持搜索",
-        "latency": "音源延时",
-        "testing": "测试中…",
-        "skipSearch": "无法测试",
-        "quality": "音质",
-        "qualityName": {
-          "hiRes": "Hi-Res",
-          "lossless": "无损",
-          "hq": "高品质",
-          "sq": "标准",
-          "lq": "低品质"
-        },
-        "summary": "{ok} / {total} 个音源响应正常",
-        "noSearchableSources": "该插件没有可测试的音源",
-        "noSources": "该插件没有上报音源",
-        "reason": {
-          "timeout": "连接超时",
-          "unknown": "请求失败"
-        }
-      },
       "uninstallConfirmTitle": "卸载插件",
       "uninstallConfirm": "确定要卸载插件「{name}」吗？此操作不可撤销。",
       "uninstallSuccess": "插件已卸载",

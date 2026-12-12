@@ -2,25 +2,36 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { mount } from "@vue/test-utils";
 import { createI18n } from "vue-i18n";
 import { reactive } from "vue";
+import { openExternal } from "@/utils/url";
 import UpdateDialog from "./UpdateDialog.vue";
+
+/** 弹窗只需要版本号和发布页地址，其余字段按需缺省 */
+type MockMeta = { version: string; htmlUrl?: string; releaseNotes?: string } | null;
 
 const mocks = vi.hoisted(() => ({
   store: {
+    visible: true,
+    progressOpen: false,
+    downloadIconVisible: false,
     phase: "available",
     errorSource: undefined as string | undefined,
     canInstall: true,
-    dialogOpen: true,
-    meta: null,
-    percent: 23,
-    download: vi.fn(),
-    checkManually: vi.fn(),
+    meta: null as MockMeta,
+    percent: 0,
+    bytes: 0,
+    total: 0,
+    startDownload: vi.fn(),
     install: vi.fn(),
+    ignore: vi.fn(),
     openDownloadPage: vi.fn(),
+    closeDialog: vi.fn(),
   },
 }));
 vi.mock("@/stores/update", () => ({ useUpdateStore: () => mocks.store }));
 vi.mock("@/utils/config", () => ({ APP_VERSION: "1.0.0", IS_APPX: false }));
 vi.mock("@/utils/format", () => ({ formatFileSize: () => "0 B" }));
+vi.mock("@/utils/url", () => ({ openExternal: vi.fn() }));
+
 const mountDialog = () =>
   mount(UpdateDialog, {
     global: {
@@ -33,52 +44,123 @@ const mountDialog = () =>
       },
     },
   });
+
+/** 按文案找按钮 */
+const findButton = (wrapper: ReturnType<typeof mountDialog>, text: string) =>
+  wrapper.findAll("button").find((button) => button.text() === text);
+
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.store = reactive({ ...mocks.store, phase: "available", errorSource: undefined });
+  mocks.store = reactive({
+    ...mocks.store,
+    visible: true,
+    progressOpen: false,
+    downloadIconVisible: false,
+    phase: "available",
+    errorSource: undefined,
+    canInstall: true,
+    meta: null,
+    percent: 0,
+    bytes: 0,
+    total: 0,
+  });
 });
+
 describe("更新弹窗的阶段动作", () => {
   it("可用版本显示下载操作", async () => {
     const wrapper = mountDialog();
-    await wrapper
-      .findAll("button")
-      .find((button) => button.text() === "update.download")!
-      .trigger("click");
-    expect(mocks.store.download).toHaveBeenCalledOnce();
+    await findButton(wrapper, "update.download")!.trigger("click");
+    expect(mocks.store.startDownload).toHaveBeenCalledOnce();
     wrapper.unmount();
   });
-  it("安装失败仍展示安装重试，不误触发重新下载", async () => {
-    mocks.store.phase = "error";
-    mocks.store.errorSource = "install";
+
+  it("下载中切换为进度窗口并提示后台继续", () => {
+    mocks.store.downloadIconVisible = true;
+    mocks.store.phase = "downloading";
+    mocks.store.percent = 42;
+    mocks.store.total = 1024;
     const wrapper = mountDialog();
-    await wrapper
-      .findAll("button")
-      .find((button) => button.text() === "update.installNow")!
-      .trigger("click");
-    expect(mocks.store.install).toHaveBeenCalledOnce();
-    expect(mocks.store.download).not.toHaveBeenCalled();
+
+    expect(wrapper.text()).toContain("42%");
+    expect(wrapper.text()).toContain("update.backgroundHint");
+    expect(findButton(wrapper, "update.continueInBackground")).toBeTruthy();
+    expect(findButton(wrapper, "update.download")).toBeUndefined();
     wrapper.unmount();
   });
-  it("下载失败重新检查，避免继续下载已删除的 Nightly", async () => {
+
+  it("下载完成后由用户手动点安装", async () => {
+    mocks.store.downloadIconVisible = true;
+    mocks.store.progressOpen = true;
+    mocks.store.phase = "downloaded";
+    mocks.store.percent = 100;
+    const wrapper = mountDialog();
+
+    expect(wrapper.text()).toContain("update.installHint");
+    await findButton(wrapper, "update.install")!.trigger("click");
+    expect(mocks.store.install).toHaveBeenCalledOnce();
+    expect(mocks.store.startDownload).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
+  it("下载失败就地重试下载", async () => {
+    mocks.store.downloadIconVisible = true;
     mocks.store.phase = "error";
     mocks.store.errorSource = "download";
     const wrapper = mountDialog();
-    await wrapper
-      .findAll("button")
-      .find((button) => button.text() === "settings.about.checkUpdate")!
-      .trigger("click");
-    expect(mocks.store.checkManually).toHaveBeenCalledOnce();
-    expect(mocks.store.download).not.toHaveBeenCalled();
+
+    await findButton(wrapper, "update.retryDownload")!.trigger("click");
+    expect(mocks.store.startDownload).toHaveBeenCalledOnce();
+    expect(mocks.store.install).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
+  it("安装失败仍展示安装重试，不误触发重新下载", async () => {
+    mocks.store.downloadIconVisible = true;
+    mocks.store.phase = "downloaded";
+    mocks.store.errorSource = "install";
+    const wrapper = mountDialog();
+
+    await findButton(wrapper, "update.install")!.trigger("click");
+    expect(mocks.store.install).toHaveBeenCalledOnce();
+    expect(mocks.store.startDownload).not.toHaveBeenCalled();
     wrapper.unmount();
   });
 
   it.each(["checking", "cancelling", "idle"])("%s 不提供下载或安装操作", (phase) => {
     mocks.store.phase = phase;
     const wrapper = mountDialog();
-    expect(wrapper.text()).not.toContain("update.installNow");
-    expect(wrapper.findAll("button").some((button) => button.text() === "update.download")).toBe(
-      false,
-    );
+    expect(wrapper.text()).not.toContain("update.downloadTitle");
+    expect(findButton(wrapper, "update.download")).toBeUndefined();
+    expect(findButton(wrapper, "update.install")).toBeUndefined();
+    wrapper.unmount();
+  });
+
+  it("忽略按钮关闭弹窗并记住该版本", async () => {
+    mocks.store.meta = { version: "2.0.0" };
+    const wrapper = mountDialog();
+
+    await findButton(wrapper, "update.ignore")!.trigger("click");
+    expect(mocks.store.ignore).toHaveBeenCalledOnce();
+    wrapper.unmount();
+  });
+
+  it("发布页按钮优先使用检查结果里的原地址", async () => {
+    const htmlUrl = "https://github.com/LiuyeStudio/SPlayer-Next-Mobile/releases/tag/v2.0.0";
+    mocks.store.meta = { version: "2.0.0", htmlUrl };
+    const wrapper = mountDialog();
+
+    await findButton(wrapper, "update.releasePage")!.trigger("click");
+    expect(vi.mocked(openExternal)).toHaveBeenCalledWith(htmlUrl);
+    wrapper.unmount();
+  });
+
+  it("缺少原地址时按版本号拼出发布页，说明为空也不影响按钮", async () => {
+    mocks.store.meta = { version: "2.0.0", releaseNotes: "" };
+    const wrapper = mountDialog();
+
+    expect(wrapper.text()).toContain("update.notesTitle");
+    await findButton(wrapper, "update.releasePage")!.trigger("click");
+    expect(vi.mocked(openExternal)).toHaveBeenCalledWith(`${__APP_REPO_URL__}/releases/tag/v2.0.0`);
     wrapper.unmount();
   });
 });

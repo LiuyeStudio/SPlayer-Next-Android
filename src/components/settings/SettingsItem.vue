@@ -53,6 +53,9 @@ const descriptionText = computed(() =>
 const controlColumnClass = computed(() =>
   props.item.type === "color" ? "w-auto max-w-full" : "w-50 lt-md:w-32",
 );
+
+// 纯动作型条目（如「服务协议与隐私政策」）整行即按钮，右侧不再重复放一个同标签按钮
+const isRowButton = computed(() => props.item.type === "button" && !!props.item.action);
 </script>
 
 <template>
@@ -64,10 +67,18 @@ const controlColumnClass = computed(() =>
       class="transition-all duration-300"
       :class="highlightKey === item.key ? 'animate-highlight-pulse' : ''"
     />
-    <div
+    <component
+      :is="isRowButton ? 'button' : 'div'"
       v-else
+      :type="isRowButton ? 'button' : undefined"
       class="flex items-center justify-between gap-4 rounded-xl bg-surface-panel border border-solid border-outline-variant/15 px-4 py-3.5 lt-md:px-3 transition-all duration-300"
-      :class="highlightKey === item.key ? 'animate-highlight-pulse' : ''"
+      :class="[
+        highlightKey === item.key ? 'animate-highlight-pulse' : '',
+        isRowButton
+          ? 'w-full text-left outline-none hover:bg-on-surface/4 focus-visible:ring-2 focus-visible:ring-primary/40'
+          : '',
+      ]"
+      @click="isRowButton ? item.action?.() : undefined"
     >
       <div class="min-w-0 flex-1">
         <div class="flex items-center gap-2 text-base">
@@ -84,7 +95,13 @@ const controlColumnClass = computed(() =>
         </div>
       </div>
 
-      <div class="shrink-0 flex justify-end" :class="controlColumnClass">
+      <IconLucideChevronRight
+        v-if="isRowButton"
+        class="size-4 shrink-0 text-on-surface-variant/60"
+        aria-hidden="true"
+      />
+
+      <div v-else class="shrink-0 flex justify-end" :class="controlColumnClass">
         <SSwitch
           v-if="item.type === 'switch'"
           :model-value="model"
@@ -125,16 +142,6 @@ const controlColumnClass = computed(() =>
           :format="item.colorFormat"
           @update:model-value="applyChange($event)"
         />
-        <SButton
-          v-else-if="item.type === 'button'"
-          type="primary"
-          variant="secondary"
-          size="small"
-          class="lt-md:min-h-11"
-          @click="item.action?.()"
-        >
-          {{ t(`settings.${item.key}.label`) }}
-        </SButton>
         <SNumberInput
           v-else-if="item.type === 'number'"
           :model-value="model"
@@ -166,7 +173,7 @@ const controlColumnClass = computed(() =>
           @update:model-value="model = $event"
         />
       </div>
-    </div>
+    </component>
     <div
       v-if="item.children?.length && (!item.hideChildren || isChildrenActive)"
       class="mt-2.5 flex flex-col gap-2.5 transition-opacity duration-200"

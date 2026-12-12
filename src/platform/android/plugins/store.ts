@@ -29,6 +29,9 @@ export interface SplayerStorePlugin {
   /** 统计目录占用，字节为单位 */
   statDir: (options: { path: string }) => Promise<{ bytes: number; files: number }>;
 
+  /** 把元信息与封面写入音频文件标签 */
+  writeTags: (options: TagWriteOptions) => Promise<TagWriteResult>;
+
   /** 应用私有根目录与应用数据根目录 */
   getPaths: () => Promise<AppPaths>;
 
@@ -41,6 +44,44 @@ export interface SplayerStorePlugin {
   checkNotificationPermission: () => Promise<{ granted: boolean }>;
   /** 申请通知权限，弹框结束后返回最新状态 */
   requestNotificationPermission: () => Promise<{ granted: boolean }>;
+}
+
+/** 写标签选项，缺省字段不写入 */
+export interface TagWriteOptions {
+  /** 音频文件路径，必须位于应用私有目录或缓存目录 */
+  path: string;
+  /** 标题 */
+  title?: string;
+  /** 歌手 */
+  artist?: string;
+  /** 专辑 */
+  album?: string;
+  /** 专辑歌手 */
+  albumArtist?: string;
+  /** 发行年份 */
+  year?: number;
+  /** 流派 */
+  genre?: string;
+  /** 曲目序号 */
+  trackNumber?: number;
+  /** 唱片序号 */
+  discNumber?: number;
+  /** 歌词文本 */
+  lyrics?: string;
+  /** 封面图片路径，只接受 JPEG/PNG，缺失时仅写文本标签 */
+  coverPath?: string;
+}
+
+/** 写标签结果 */
+export interface TagWriteResult {
+  /** 是否写入成功 */
+  ok: boolean;
+  /** 识别到的容器：mp3 / flac / mp4，未识别时为 unknown */
+  container: string;
+  /** 容器不支持而跳过，文件保持原样 */
+  skipped: boolean;
+  /** 失败原因，成功时为空串 */
+  message: string;
 }
 
 /** 目录项信息 */

@@ -1,6 +1,7 @@
 import type { SettingCategory } from "@/types/settings-schema";
 import PlatformAccount from "@/components/settings/custom/PlatformAccount.vue";
 import SkipKeywordsConfig from "@/components/settings/custom/SkipKeywordsConfig.vue";
+import UpdateMirrorConfig from "@/components/settings/custom/UpdateMirrorConfig.vue";
 import { can } from "@/platform/capabilities";
 import IconLucideSettings from "~icons/lucide/settings";
 
@@ -63,6 +64,19 @@ const otherCategory: SettingCategory = {
             contentKey: "settings.confirm.kugouLoginVersionContent",
             type: "warning",
           },
+        },
+      ],
+    },
+    {
+      id: "updateMirror",
+      items: [
+        {
+          key: "updateMirror",
+          type: "custom",
+          component: UpdateMirrorConfig,
+          fullWidth: true,
+          descriptionKey: "settings.updateMirror.description",
+          keywords: ["settings.updateMirror.label", "settings.updateMirror.hint"],
         },
       ],
     },

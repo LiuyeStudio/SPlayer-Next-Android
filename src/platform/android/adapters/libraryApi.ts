@@ -83,8 +83,8 @@ export const createLibraryApi = (): LibraryApi => ({
   getRandomTracks: async (limit: number): Promise<IpcResponse<Track[]>> =>
     ok(await randomTracks(limit)),
   isScanning: async () => ok(isScanning()),
-  addScanDir: async () => {
-    const result = await addScanDir();
+  addScanDir: async (dir?: string) => {
+    const result = await addScanDir(dir);
     return result.ok && result.dir ? ok(result.dir) : fail(result.error ?? ErrorCode.UNKNOWN);
   },
   removeScanDir: async (dir: string) => {

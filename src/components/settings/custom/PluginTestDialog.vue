@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import type {
-  PluginAction,
   PluginInfo,
   PluginQuality,
   PluginSearchResult,
@@ -20,17 +19,12 @@ type TestState = "running" | "ok" | "fail" | "skip";
 interface Row {
   source: string;
   name: string;
-  actions: PluginAction[];
   qualities: PluginQuality[];
-  /** 是否声明了 musicSearch，决定这一行能不能测出延迟 */
+  /** 是否声明了 musicSearch，决定这一行能不能测出延时 */
   searchable: boolean;
   state: TestState;
   /** 本次请求的实测往返耗时，单位毫秒 */
   ms?: number;
-  /** 命中的候选条数 */
-  hits?: number;
-  /** 首条命中曲名，用来佐证请求确实打到了平台 */
-  firstTitle?: string;
   /** 失败原因，已剥掉 IPC 前缀与推测性尾句 */
   error?: string;
 }
@@ -102,7 +96,6 @@ const runTest = async (): Promise<void> => {
     return {
       source,
       name: capability.name || source,
-      actions: capability.actions ?? [],
       qualities: capability.qualities ?? [],
       searchable,
       state: searchable ? "running" : "skip",
@@ -115,7 +108,7 @@ const runTest = async (): Promise<void> => {
 
       const started = Date.now();
       try {
-        const result = await withTimeout<PluginSearchResult>(
+        await withTimeout<PluginSearchResult>(
           window.api.plugins.search({
             pluginId,
             source: row.source,
@@ -125,8 +118,6 @@ const runTest = async (): Promise<void> => {
           }),
         );
         row.ms = Date.now() - started;
-        row.hits = result.items.length;
-        row.firstTitle = result.items[0]?.title;
         row.state = "ok";
       } catch (error) {
         row.error = reasonOf(error);
@@ -161,7 +152,7 @@ const searchableTotal = computed(() => rows.value.filter((row) => row.searchable
 const reachable = computed(() => rows.value.filter((row) => row.state === "ok").length);
 
 /**
- * 行内的延迟文案：成功报实测毫秒，进行中报测试中，失败报原因，跳过时说明为什么没测
+ * 行内的延时文案：成功报实测毫秒，进行中报测试中，失败报原因，跳过时说明为什么没测
  * @param row - 当前音源的结果行
  * @returns 一行状态文案
  */
@@ -179,32 +170,14 @@ const latencyOf = (row: Row): string => {
 };
 
 /**
- * 命中详情：说明这次搜索真的通到了平台
- * @param row - 当前音源的结果行
- * @returns 命中条数与首条曲名，未成功时为空
- */
-const detailOf = (row: Row): string => {
-  if (row.state !== "ok") return "";
-  if (!row.hits) return t("settings.plugins.test.searchEmpty");
-  return t("settings.plugins.test.searchOk", { count: row.hits, name: row.firstTitle ?? "" });
-};
-
-/**
  * 拼出该音源支持的音质名
  * @param qualities - 插件声明的音质
- * @returns 以间隔点分隔的音质名
+ * @returns 以间隔点分隔的音质名，未声明时给一个占位横线
  */
-const qualityText = (qualities: PluginQuality[]): string =>
+const qualityOf = (qualities: PluginQuality[]): string =>
   qualities
     .map((quality) => t(`settings.plugins.test.qualityName.${QUALITY_KEYS[quality]}`))
-    .join(" · ");
-
-/**
- * 读取动作的展示名
- * @param action - 插件声明支持的动作
- * @returns 当前语言下的能力名
- */
-const actionText = (action: PluginAction): string => t(`settings.plugins.test.action.${action}`);
+    .join(" · ") || "—";
 </script>
 
 <template>
@@ -241,56 +214,44 @@ const actionText = (action: PluginAction): string => t(`settings.plugins.test.ac
           </STag>
         </div>
 
-        <div class="flex items-start gap-2 text-xs">
-          <span class="shrink-0 text-on-surface-variant/50">
-            {{ t("settings.plugins.test.latency") }}
+        <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+          <span class="flex min-w-0 items-center gap-1.5">
+            <span class="shrink-0 text-on-surface-variant/50">
+              {{ t("settings.plugins.test.quality") }}
+            </span>
+            <span class="min-w-0 break-words leading-relaxed text-on-surface-variant">
+              {{ qualityOf(row.qualities) }}
+            </span>
           </span>
-          <SLoading v-if="row.state === 'running'" class="mt-0.5 size-3.5 shrink-0" />
-          <IconMaterialSymbolsCheckCircleRounded
-            v-else-if="row.state === 'ok'"
-            class="mt-0.5 size-3.5 shrink-0 text-green-600"
-          />
-          <IconMaterialSymbolsCancelRounded
-            v-else-if="row.state === 'fail'"
-            class="mt-0.5 size-3.5 shrink-0 text-red-500"
-          />
-          <IconLucideMinus v-else class="mt-0.5 size-3.5 shrink-0 text-on-surface-variant/40" />
-          <span
-            :title="latencyOf(row)"
-            class="min-w-0 flex-1 break-words leading-relaxed"
-            :class="
-              row.state === 'fail'
-                ? 'text-red-500'
-                : row.state === 'ok'
-                  ? 'font-medium text-on-surface'
-                  : 'text-on-surface-variant'
-            "
-          >
-            {{ latencyOf(row) }}
+
+          <span class="flex min-w-0 items-center gap-1.5">
+            <span class="shrink-0 text-on-surface-variant/50">
+              {{ t("settings.plugins.test.latency") }}
+            </span>
+            <SLoading v-if="row.state === 'running'" class="size-3.5 shrink-0" />
+            <IconMaterialSymbolsCheckCircleRounded
+              v-else-if="row.state === 'ok'"
+              class="size-3.5 shrink-0 text-green-600"
+            />
+            <IconMaterialSymbolsCancelRounded
+              v-else-if="row.state === 'fail'"
+              class="size-3.5 shrink-0 text-red-500"
+            />
+            <IconLucideMinus v-else class="size-3.5 shrink-0 text-on-surface-variant/40" />
+            <span
+              :title="latencyOf(row)"
+              class="min-w-0 break-words leading-relaxed"
+              :class="
+                row.state === 'fail'
+                  ? 'text-red-500'
+                  : row.state === 'ok'
+                    ? 'font-medium text-on-surface'
+                    : 'text-on-surface-variant'
+              "
+            >
+              {{ latencyOf(row) }}
+            </span>
           </span>
-        </div>
-
-        <p
-          v-if="detailOf(row)"
-          class="m-0 break-words text-xs leading-relaxed text-on-surface-variant/60"
-        >
-          {{ detailOf(row) }}
-        </p>
-
-        <div v-if="row.actions.length || row.qualities.length" class="flex flex-wrap gap-1">
-          <STag
-            v-for="action in row.actions"
-            :key="action"
-            size="tiny"
-            round
-            variant="soft"
-            type="default"
-          >
-            {{ actionText(action) }}
-          </STag>
-          <STag v-if="row.qualities.length" size="tiny" round variant="soft" type="default">
-            {{ t("settings.plugins.test.quality", { list: qualityText(row.qualities) }) }}
-          </STag>
         </div>
       </div>
 

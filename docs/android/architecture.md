@@ -67,6 +67,7 @@ Capacitor 插件按命名空间拆分，Kotlin 与 TS 两侧同名。TS 侧签�
 浮窗是原生 `TYPE_APPLICATION_OVERLAY` 视图（`overlay/LyricOverlayView.kt`），渲染层只下发歌词、样式快照与播放锚点，绘制与计时全在原生侧：
 
 - 控制条跟随 `align`：横排图标行靠左 / 居中 / 靠右，竖排图标列贴在歌词列让位后的那一侧；窗口是 `wrap_content`，两者谁宽按谁测量，按钮行不会被裁
+- 锁定态整窗追加 `FLAG_NOT_TOUCHABLE`（`syncTouchable()` 在窗口挂上之后通过 `updateViewLayout` 提交），落在歌词上的触摸全部穿透到下层应用，位置固定、控制条收起；浮窗自己收不到事件，解锁只能回到 App 的「锁定窗口」开关，渲染层的 deep watch 会立刻把 `locked: false` 推下来
 - 逐字推进按帧调度（`Choreographer.postFrameCallback`），进度是**连续像素**而非整字切换：`overlay/ProgressTextView.kt` 把 `ratio × 排版总长` 映射成分界像素，`onDraw` 里先整段画未播放色、再 `clipPath` 裁剪后画一遍已播放色，横排按行拼矩形、竖排按 y 裁；只有分界像素变化 ≥1px 才 `postInvalidateOnAnimation`，同一行内不 `setText`、不重排，逐帧零分配；行号用二分查找定位
 - 播放锚点只进不退：5Hz 推送落后本地插值时保持旧锚继续外插（`ANCHOR_SEEK_TOLERANCE_MS` 内），真正 seek 才换锚，避免高亮回跳
 - 竖排 `doubleLine` 显示两列（当前行 + 下一行），无歌词时歌名一列、作者一列；两列各自按列高收缩字号

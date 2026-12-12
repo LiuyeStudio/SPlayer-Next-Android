@@ -40,19 +40,17 @@ export interface NativeOverlayStyle {
   wordByWord: boolean;
   /** 换句是否做滚动过渡，关闭后直接跳变 */
   animation: boolean;
-  /** 是否锁定，锁定时位置固定、控制条收起，长按歌词本体切换 */
+  /** 是否锁定，锁定时整窗不可触摸、位置固定、控制条收起，只能在 App 内的开关解锁 */
   locked: boolean;
   /** 控制条锁定按钮文案 */
   labelLock: string;
-  /** 控制条解锁按钮文案 */
-  labelUnlock: string;
   /** 控制条关闭按钮文案 */
   labelClose: string;
   /** 是否竖排显示 */
   vertical: boolean;
   /** 控制条排列方向按钮文案 */
   labelOrientation: string;
-  /** 锁定后胶囊提示文案 */
+  /** 锁定后胶囊提示文案，提示用户回到 App 内解锁 */
   labelLocked: string;
   /** 横排最大宽度，单位 dp，0 表示不限制 */
   maxWidth: number;

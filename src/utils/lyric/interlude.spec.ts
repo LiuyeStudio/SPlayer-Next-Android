@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { LyricLine } from "lyric-kit";
 
-import { INTERLUDE_TEXT, filterInterludeLines, isInterludeLine } from "./interlude";
+import {
+  INTERLUDE_GAP_MS,
+  INTERLUDE_TEXT,
+  filterInterludeLines,
+  isBlankLyricLine,
+  isInterludeLine,
+} from "./interlude";
 
 /**
  * 构造歌词行夹具
@@ -58,5 +64,22 @@ describe("间奏行判定", () => {
 
   it("单行文本界面使用的占位文本是三个点", () => {
     expect(INTERLUDE_TEXT).toBe("···");
+  });
+});
+
+describe("空白歌词行判定", () => {
+  it("没有文字的空白行无论时长都算空白行", () => {
+    expect(isBlankLyricLine(makeLine(12000, 12000))).toBe(true);
+    expect(isBlankLyricLine(makeLine(12000, 20000))).toBe(true);
+    expect(isBlankLyricLine(makeLine(12000, 20000, [" ", "  "]))).toBe(true);
+  });
+
+  it("有主歌词或只有翻译的行不算空白行", () => {
+    expect(isBlankLyricLine(makeLine(0, 1000, ["正文"]))).toBe(false);
+    expect(isBlankLyricLine(makeLine(0, 1000, [], "译文"))).toBe(false);
+  });
+
+  it("间奏阈值取三秒，介于歌词引擎的默认值与下限之间", () => {
+    expect(INTERLUDE_GAP_MS).toBe(3000);
   });
 });

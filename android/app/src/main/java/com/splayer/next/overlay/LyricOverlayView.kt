@@ -72,19 +72,17 @@ data class OverlayStyle(
     val wordByWord: Boolean = true,
     /** 切句是否做过渡动画，关闭时直接跳变 */
     val animation: Boolean = true,
-    /** 是否锁定，锁定时位置固定、控制条收起，长按歌词本体切换 */
+    /** 是否锁定，锁定时整窗不可触摸、位置固定、控制条收起，只能在 App 内的开关解锁 */
     val locked: Boolean = false,
     /** 控制条锁定按钮文案 */
     val labelLock: String = "锁",
-    /** 控制条解锁按钮文案 */
-    val labelUnlock: String = "解",
     /** 控制条关闭按钮文案 */
     val labelClose: String = "关",
     /** 是否竖排显示歌词 */
     val vertical: Boolean = false,
     /** 控制条排列方向按钮文案 */
     val labelOrientation: String = "方向",
-    /** 锁定后胶囊提示文案 */
+    /** 锁定后胶囊提示文案，提示用户回到 App 内解锁 */
     val labelLocked: String = "",
     /** 横排最大宽度，单位 dp，0 表示不限制 */
     val maxWidth: Int = 0,
@@ -114,11 +112,15 @@ data class OverlayPerfStats(
  * 用 `TYPE_APPLICATION_OVERLAY` 把一小块文字贴在屏幕最上层，窗口尺寸是歌词外框加一圈命中余量，
  * 因此除浮窗区域外不会拦截其它应用的点击
  *
- * 锁定只固定位置并收起控制条，锁定与解锁都在歌词本体上长按切换。锁定态下窗口仍然可触摸，
- * 因为 `FLAG_NOT_TOUCHABLE` 是整窗开关，加上它窗口连长按都收不到；而同一块像素上要做到
- * 「长按拦截、短按穿透下层」需要把触摸重新注入下层应用，公开 API 里没有这条路
- * （`INJECT_EVENTS` 是系统签名权限，`LayoutParams` 的可触摸区域也不在 SDK 内），
- * 所以锁定态下短按只会被浮窗吞掉，不会落到下层应用
+ * 锁定态给整窗加上 `FLAG_NOT_TOUCHABLE`，落在歌词上的触摸全部落到下层应用，位置固定不动，
+ * 控制条收起，歌词照常逐字滚动。代价是浮窗自己再也收不到任何触摸，解锁只能回到 App 的
+ * 「锁定窗口」开关关掉；浮窗在 `lockOverlay()` 里加锁的同时弹一次胶囊提示，告诉用户
+ * 去哪里解锁。控制条因此只保留加锁图标，浮窗自身没有任何解锁入口
+ *
+ * 没有「既不穿透又不吞点击」的中间态：`FLAG_NOT_TOUCHABLE` 是整窗开关，加上它连长按都收
+ * 不到；而同一块像素上做到「长按拦截、短按穿透下层」需要把触摸重新注入下层应用，公开 API
+ * 里没有这条路（`INJECT_EVENTS` 是系统签名权限，`LayoutParams` 的可触摸区域也不在 SDK 内），
+ * 所以只能在「锁定时吃掉触摸」和「锁定时完全穿透」之间二选一，这里选后者
  */
 class LyricOverlayView(
     private val appContext: Context,
@@ -146,10 +148,10 @@ class LyricOverlayView(
     /** 命中余量对应的像素值，构造时算一次 */
     private val hitSlopPx: Int = dp(HIT_SLOP_DP).toInt()
 
-    /** 按锁定状态与排列方向切换控制条图标 */
+    /** 同步控制条图标与无障碍文案，锁定态控制条始终收起，因此加锁图标只会有一种形态 */
     private fun syncControlIcons() {
-        ivLock.setImageResource(if (style.locked) R.drawable.ic_overlay_unlock else R.drawable.ic_overlay_lock)
-        ivLock.contentDescription = if (style.locked) style.labelUnlock else style.labelLock
+        ivLock.setImageResource(R.drawable.ic_overlay_lock)
+        ivLock.contentDescription = style.labelLock
         ivClose.setImageResource(R.drawable.ic_overlay_close)
         ivClose.contentDescription = style.labelClose
         ivOrientation.setImageResource(
@@ -264,7 +266,7 @@ class LyricOverlayView(
         /** 胶囊提示文字颜色，不用纯白以免在深色底上发灰 */
         private const val PILL_TEXT_COLOR = 0xFFF5F5F5.toInt()
 
-        /** 长按切换锁定的时长，与系统 ViewConfiguration 的长按阈值一致 */
+        /** 长按加锁的时长，与系统 ViewConfiguration 的长按阈值一致 */
         private const val LOCK_LONG_PRESS_MS = 500L
     }
 
@@ -432,16 +434,16 @@ class LyricOverlayView(
     private val hideControlsAction = Runnable { hideControls() }
 
     /**
-     * 长按计时到点，切换锁定或解锁
+     * 长按计时到点，给浮窗加锁
      *
-     * 先置接管位再切换状态：切换会收起或弹出控制条，手势剩余的事件如果继续参与拖动与点击，
-     * 抬手那一刻就会顺带把控制条又切一次
+     * 先置接管位再加锁：加锁后窗口收不到触摸，但系统可能仍补发一次抬手，手势剩余的事件如果
+     * 继续参与点击，就会顺带把控制条又切一次
      */
     private val longPressAction = Runnable {
         lockLongPressed = true
         performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-        Log.d(TAG, "lock long press locked=${style.locked}")
-        toggleLock()
+        Log.d(TAG, "lock long press")
+        lockOverlay()
     }
 
     init {
@@ -462,7 +464,7 @@ class LyricOverlayView(
         // 窗口可能已被系统移除（权限回收、系统清理悬浮窗），此时 attached 仍是 true，
         // 只认 attached 会让 show() 谎报成功而屏幕上什么都没有，因此再确认一次真实挂载状态
         if (attached && isAttachedToWindow) return true
-        // 每次打开都从解锁状态开始，避免上次锁定后用户不知道长按才能解锁、以为浮窗点不动；
+        // 每次打开都从解锁状态开始，避免上次锁定后浮窗整窗不可触摸、用户以为浮窗坏了；
         // 渲染层随后会用自己的设置再推一次样式，所以由插件把解锁结果回调回去
         style = style.copy(locked = false)
         val params = buildWindowParams()
@@ -473,6 +475,9 @@ class LyricOverlayView(
         }
         windowParams = params
         attached = true
+        // 可触摸标志只能在窗口挂上之后靠 updateViewLayout 改，这里对齐一次；show() 刚强制解锁，
+        // 所以新建窗口始终可触摸，锁定只由后续 setStyle 打开
+        syncTouchable()
         resetControls()
         syncControlIcons()
         resetPerfStats()
@@ -560,9 +565,14 @@ class LyricOverlayView(
         style = next
         applyAppearance()
         applyLayoutMode()
-        // 锁定态下短按不弹控制条，渲染层推下来的锁定状态如果还留着控制条，它就会一直挡在歌词上
-        if (attached && next.locked) hideControls()
+        // 锁定后窗口收不到任何事件，残留的控制条与长按计时会让用户以为浮窗还能操作
+        if (attached && next.locked) {
+            handler.removeCallbacks(longPressAction)
+            hideControls()
+        }
         if (!attached) return
+        // 锁定态整窗不可触摸，标志变了必须重新提交窗口参数，穿透才会立刻生效
+        syncTouchable()
         // 尺寸上限可能刚变，窗口变窄变矮后要重新收回屏幕内
         pendingClamp = true
         activeIndex = Int.MIN_VALUE
@@ -842,7 +852,7 @@ class LyricOverlayView(
 
         listOf(
             Triple(ivOrientation, R.drawable.ic_overlay_vertical) { toggleOrientation() },
-            Triple(ivLock, R.drawable.ic_overlay_lock) { toggleLock() },
+            Triple(ivLock, R.drawable.ic_overlay_lock) { lockOverlay() },
             Triple(ivClose, R.drawable.ic_overlay_close) { onCloseTapped() },
         ).forEachIndexed { index, (button, icon, action) ->
             button.setImageResource(icon)
@@ -1121,7 +1131,8 @@ class LyricOverlayView(
      * 持久化的 y 是文字外框的位置，窗口因为留了命中余量比文字高两倍余量，
      * 这里把窗口上边往回抬一个余量，文字才落回用户拖到的位置
      *
-     * 标志固定在这里，随锁定状态切换的写法已经取消：锁定态必须保持可触摸，否则长按收不到
+     * 这里只放固定的基线标志：`addView` 之前窗口还不存在，改可触摸标志没有意义，
+     * 锁定态的 `FLAG_NOT_TOUCHABLE` 由 `syncTouchable()` 在窗口挂上之后追加
      * @returns 浮窗窗口参数
      */
     private fun buildWindowParams(): WindowManager.LayoutParams {
@@ -1139,6 +1150,23 @@ class LyricOverlayView(
             y = (prefs.getInt("y", screen.heightPixels * 2 / 3) - hitSlopPx)
                 .coerceIn(0, screen.heightPixels - height.coerceAtLeast(0))
         }
+    }
+
+    /**
+     * 按锁定状态同步整窗可触摸标志
+     *
+     * `FLAG_NOT_TOUCHABLE` 只能在窗口挂上之后通过 `updateViewLayout` 生效：加上它浮窗收不到
+     * 任何触摸，落在歌词上的点击全部落到下层应用；清掉它恢复拖动、单击出控制条与长按加锁。
+     * 标志没变就不重复提交参数，避免每次样式下发都触发一次窗口重排
+     */
+    private fun syncTouchable() {
+        val params = windowParams ?: return
+        val flag = WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        val disabled = (params.flags and flag) != 0
+        if (disabled == style.locked) return
+        params.flags = if (style.locked) params.flags or flag else params.flags and flag.inv()
+        runCatching { windowManager.updateViewLayout(this, params) }
+        Log.d(TAG, "touchable locked=${style.locked}")
     }
 
     /** 开始逐帧推进，播放暂停时不会真的排队 */
@@ -1660,8 +1688,9 @@ class LyricOverlayView(
     /**
      * 处理歌词本体上的触摸
      *
-     * 按下即开始长按计时，位移超过拖动阈值就撤销计时并进入拖动；锁定态位置固定，位移只用来
-     * 撤销长按，不移动窗口。长按一旦触发就由它接管本次手势，后续位移与抬手都不再做别的事
+     * 只有未锁定时才会收到事件：锁定态整窗 `FLAG_NOT_TOUCHABLE`，落在歌词上的触摸全部落到
+     * 下层应用。按下即开始长按计时，位移超过拖动阈值就撤销计时并进入拖动；长按一旦触发就由它
+     * 接管本次手势，后续位移与抬手都不再做别的事
      * @param event - 触摸事件
      * @returns 始终为 true，浮窗区域内的触摸都由本视图消费
      */
@@ -1680,14 +1709,14 @@ class LyricOverlayView(
             }
 
             MotionEvent.ACTION_MOVE -> {
-                // 长按已经切换过锁定，接下来的位移不属于拖动
+                // 长按已经加了锁，接下来的位移不属于拖动
                 if (lockLongPressed) return true
                 val dx = event.rawX - downRawX
                 val dy = event.rawY - downRawY
                 if (!dragging && abs(dx) + abs(dy) > dp(DRAG_SLOP_DP)) {
                     // 手指开始滑动就不该再算长按，否则拖到一半弹胶囊会让人以为拖不动
                     handler.removeCallbacks(longPressAction)
-                    if (!style.locked) startDrag()
+                    startDrag()
                 }
                 if (dragging) moveBy(dx, dy)
             }
@@ -1698,13 +1727,7 @@ class LyricOverlayView(
                     lockLongPressed = false
                     return true
                 }
-                if (dragging) {
-                    finishDrag()
-                } else if (!style.locked) {
-                    // 锁定态下的短按只能被吞掉：系统不允许应用把触摸重新注入下层，
-                    // 所以这里既不出控制条也不移动窗口
-                    handleTap()
-                }
+                if (dragging) finishDrag() else handleTap()
             }
 
             MotionEvent.ACTION_CANCEL -> {
@@ -1741,12 +1764,12 @@ class LyricOverlayView(
         prefs.edit().putInt("x", params.x).putInt("y", params.y + hitSlopPx).apply()
     }
 
-    /** 单击立即显示或收起控制条，双击切换锁定 */
+    /** 单击立即显示或收起控制条，双击加锁 */
     private fun handleTap() {
         val now = SystemClock.elapsedRealtime()
         if (now - lastTapAt <= DOUBLE_TAP_MS) {
             lastTapAt = 0L
-            toggleLock()
+            lockOverlay()
             return
         }
         lastTapAt = now
@@ -1759,21 +1782,20 @@ class LyricOverlayView(
     }
 
     /**
-     * 切换锁定状态并同步回渲染层
+     * 给浮窗加锁并同步回渲染层
      *
-     * 锁定只收起控制条并固定位置，窗口照样可触摸，否则长按根本到不了本视图；
-     * 解锁时立刻把控制条摆出来，省掉「解锁 → 再点一次才出按钮」这一步
+     * 加锁后整窗 `FLAG_NOT_TOUCHABLE`，浮窗立刻收不到任何触摸，所以先撤掉长按计时、收起控制条，
+     * 再打开触摸穿透，最后弹一次胶囊提示用户回 App 内解锁。浮窗自己只能加锁，解锁只能由 App
+     * 的「锁定窗口」开关推下来，那条路走 `applyStyle()`
      */
-    private fun toggleLock() {
-        style = style.copy(locked = !style.locked)
+    private fun lockOverlay() {
+        style = style.copy(locked = true)
+        handler.removeCallbacks(longPressAction)
         hideControls()
-        logGeometry(if (style.locked) "locked" else "unlocked")
-        onLockToggled(style.locked)
-        if (style.locked) {
-            showPill(style.labelLocked.ifBlank { style.labelLock })
-        } else {
-            showControls()
-        }
+        syncTouchable()
+        logGeometry("locked")
+        onLockToggled(true)
+        showPill(style.labelLocked.ifBlank { style.labelLock })
     }
 
     /**

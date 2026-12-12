@@ -8,6 +8,27 @@ import type { LyricLine } from "lyric-kit";
 export const INTERLUDE_TEXT = "···";
 
 /**
+ * 相邻两句之间算作间奏等待段的最短空档（毫秒）
+ *
+ * 短于这个值的空档属于换句时的换气，不能出等待点。歌词页引擎的默认阈值是 4000、自适应下限是
+ * 900，这里取中间的 3000：器乐间奏一般在 3 秒以上，慢歌换句的停顿通常不到 2 秒
+ */
+export const INTERLUDE_GAP_MS = 3000;
+
+/**
+ * 判断歌词行是否没有任何主歌词文字
+ *
+ * 只有翻译或音译的行仍要显示文字，因此不算空白行
+ * @param line - 待判定的歌词行
+ * @returns 逐字内容全为空白且没有翻译与音译时为 true
+ */
+export const isBlankLyricLine = (line: LyricLine): boolean => {
+  if (line.translatedLyric.trim() || line.romanLyric.trim()) return false;
+
+  return line.words.every((word) => !word.word.trim());
+};
+
+/**
  * 判断歌词行是否为间奏
  *
  * 间奏指只有时间跨度、没有任何文字的空词行（AMLL 生态里的 interlude），界面上应显示等待的点。
@@ -15,12 +36,8 @@ export const INTERLUDE_TEXT = "···";
  * @param line - 待判定的歌词行
  * @returns 该行没有文字内容且时间跨度有效时为 true
  */
-export const isInterludeLine = (line: LyricLine): boolean => {
-  if (line.endTime <= line.startTime) return false;
-  if (line.translatedLyric.trim() || line.romanLyric.trim()) return false;
-
-  return line.words.every((word) => !word.word.trim());
-};
+export const isInterludeLine = (line: LyricLine): boolean =>
+  line.endTime > line.startTime && isBlankLyricLine(line);
 
 /**
  * 过滤掉间奏行，留下真正有文字的歌词

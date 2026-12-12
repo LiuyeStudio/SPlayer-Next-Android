@@ -79,7 +79,7 @@ describe("PluginTestDialog", () => {
     });
   });
 
-  it("逐平台成卡，标出是否支持搜索", async () => {
+  it("逐平台成卡，标出是否支持搜索，不再罗列能力标签", async () => {
     const wrapper = mountDialog();
     await flushPromises();
 
@@ -90,6 +90,7 @@ describe("PluginTestDialog", () => {
     expect(text).toContain("支持搜索");
     expect(text).toContain("不支持搜索");
     expect(text).toContain("未声明搜索能力");
+    expect(text).not.toContain("直链");
   });
 
   it("每个平台各自计时，只对声明搜索的音源发请求", async () => {
@@ -101,8 +102,18 @@ describe("PluginTestDialog", () => {
       "tx",
       "wy",
     ]);
-    expect(wrapper.text()).toContain(" ms");
-    expect(wrapper.text()).toContain("命中 1 首 · 首条《晴天》");
+    const text = wrapper.text();
+    expect(text).toContain(" ms");
+    expect(text).toContain("音质");
+    expect(text).toContain("延时");
+    expect(text).toContain("无损 · 高品质");
+  });
+
+  it("没有声明音质的平台给占位横线", async () => {
+    const wrapper = mountDialog();
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("—");
   });
 
   it("失败的行展示真实原因", async () => {

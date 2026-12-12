@@ -106,10 +106,10 @@ const openArtist = (artist: Artist): void => {
   if (navigated) setPlayerExpanded(false);
 };
 
-/** 当前行索引，时间叠加单曲歌词偏移 */
-const currentIndex = computed(() =>
-  findLyricIndex(media.parsedLyric, status.position + status.lyricOffsetMs),
-);
+/** 歌词时间轴上的播放位置，叠加单曲歌词偏移 */
+const lyricPosition = computed(() => status.position + status.lyricOffsetMs);
+/** 当前行索引，只用来给换行动画换 key */
+const currentIndex = computed(() => findLyricIndex(media.parsedLyric, lyricPosition.value));
 
 const hasLyric = computed(() => media.parsedLyric.length > 0);
 /** 等待歌词时的占位文案，加载中与确实没有歌词两种状态各取一句 */
@@ -172,12 +172,13 @@ const lyricBoxStyle = computed(() => ({
 }));
 
 /**
- * 预览窗口：以当前行为中心取三行，不足时补空行保持高度稳定，间奏行显示等待点
+ * 预览窗口：按播放时间取三行，不足时补空行保持高度稳定
+ * 播放时间落在相邻两句之间的空档时中间一行换成等待点，上下两行是空档前后的两句
  * 还没有歌词时整窗换成等待窗口，占位文案落在当前行，与正常歌词共用同一套三行版式
  */
 const windowLines = computed(() =>
   hasLyric.value
-    ? buildPreviewWindow(media.parsedLyric, currentIndex.value, LYRIC_WINDOW_SIZE)
+    ? buildPreviewWindow(media.parsedLyric, lyricPosition.value, LYRIC_WINDOW_SIZE)
     : buildWaitingWindow(hintText.value, LYRIC_WINDOW_SIZE),
 );
 

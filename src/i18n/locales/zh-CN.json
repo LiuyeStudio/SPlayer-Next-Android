@@ -1612,11 +1612,10 @@
     },
     "desktopLyricOverlay": {
       "lock": "锁定",
-      "unlock": "解锁",
       "close": "关闭",
       "permissionRequired": "请先允许「显示在其他应用上层」权限",
       "orientation": "切换竖排/横排",
-      "locked": "长按歌词解锁",
+      "locked": "已锁定，在 App 内解锁",
       "windowRejected": "系统拒绝显示悬浮窗，请在系统设置允许本应用「显示在其他应用上层」"
     },
     "desktopLyricOrientation": {
@@ -1675,7 +1674,7 @@
     },
     "desktopLyricLocked": {
       "label": "锁定窗口",
-      "description": "锁定后鼠标点击将穿透到下层窗口，无法拖动"
+      "description": "锁定后点击穿透到下层窗口，无法拖动；在本页关闭此开关即可解锁"
     },
     "desktopLyricUseCSSDrag": {
       "label": "使用 CSS 拖拽",
@@ -2369,25 +2368,15 @@
       "test": {
         "menu": "测试",
         "title": "插件测试",
-        "subtitle": "逐个音源请求一次轻量搜索，单独记录每个平台的能力与延迟",
+        "subtitle": "逐个音源请求一次轻量搜索，单独记录每个平台的音质与延时",
         "run": "重新测试",
         "running": "测试中",
         "supportSearch": "支持搜索",
         "noSearch": "不支持搜索",
-        "latency": "延迟",
+        "latency": "延时",
         "testing": "测试中…",
-        "searchOk": "命中 {count} 首 · 首条《{name}》",
-        "searchEmpty": "没有搜到结果",
         "skipSearch": "未声明搜索能力",
-        "quality": "音质 {list}",
-        "action": {
-          "musicSearch": "搜索",
-          "musicUrl": "直链",
-          "musicLyric": "歌词",
-          "musicPic": "封面",
-          "musicComment": "评论",
-          "menuClick": "菜单"
-        },
+        "quality": "音质",
         "qualityName": {
           "hiRes": "Hi-Res",
           "lossless": "无损",

@@ -69,7 +69,6 @@ const toNativeStyle = (config: DesktopLyricSettings): NativeOverlayStyle => ({
   animation: config.animation,
   locked: config.locked,
   labelLock: i18n.global.t("settings.desktopLyricOverlay.lock"),
-  labelUnlock: i18n.global.t("settings.desktopLyricOverlay.unlock"),
   labelClose: i18n.global.t("settings.desktopLyricOverlay.close"),
   vertical: config.orientation === "vertical",
   labelOrientation: i18n.global.t("settings.desktopLyricOverlay.orientation"),

@@ -1612,11 +1612,10 @@
     },
     "desktopLyricOverlay": {
       "lock": "Lock",
-      "unlock": "Unlock",
       "close": "Close",
       "permissionRequired": "Allow \"Display over other apps\" first",
       "orientation": "Switch vertical / horizontal",
-      "locked": "Long-press the lyrics to unlock",
+      "locked": "Locked. Unlock it in the app",
       "windowRejected": "The system refused to show the overlay. Allow \"Display over other apps\" for this app"
     },
     "desktopLyricOrientation": {
@@ -1675,7 +1674,7 @@
     },
     "desktopLyricLocked": {
       "label": "Lock Window",
-      "description": "Make window click-through and non-draggable"
+      "description": "Clicks pass through to the window below and dragging is disabled; turn this switch off to unlock"
     },
     "desktopLyricUseCSSDrag": {
       "label": "Enable CSS Drag",
@@ -2369,25 +2368,15 @@
       "test": {
         "menu": "Test",
         "title": "Plugin test",
-        "subtitle": "Sends one lightweight search per source and records each platform's capabilities and latency",
+        "subtitle": "Sends one lightweight search per source and records each platform's quality and latency",
         "run": "Run again",
         "running": "Testing",
         "supportSearch": "Searchable",
         "noSearch": "No search",
         "latency": "Latency",
         "testing": "Testing…",
-        "searchOk": "{count} results · first “{name}”",
-        "searchEmpty": "No results",
         "skipSearch": "No search capability",
-        "quality": "Quality {list}",
-        "action": {
-          "musicSearch": "Search",
-          "musicUrl": "Direct link",
-          "musicLyric": "Lyrics",
-          "musicPic": "Cover",
-          "musicComment": "Comments",
-          "menuClick": "Menu"
-        },
+        "quality": "Quality",
         "qualityName": {
           "hiRes": "Hi-Res",
           "lossless": "Lossless",

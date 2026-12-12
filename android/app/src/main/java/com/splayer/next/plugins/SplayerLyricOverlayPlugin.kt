@@ -95,7 +95,7 @@ class SplayerLyricOverlayPlugin : Plugin() {
                 return@executeOnMainThread
             }
             // 浮窗每次打开都是解锁状态，这里把解锁结果写回渲染层；否则渲染层会用上次
-            // 保存的 locked 再推一次样式，刚打开的浮窗立刻又变回锁死、拖不动
+            // 保存的 locked 再推一次样式，刚打开的浮窗立刻又变回锁定、整窗点都点不动
             notifyListeners("lockChanged", JSObject().put("locked", false))
             call.resolve(JSObject().put("ok", true))
         }
@@ -189,7 +189,6 @@ class SplayerLyricOverlayPlugin : Plugin() {
                     animation = call.getBoolean("animation", true) ?: true,
                     locked = call.getBoolean("locked", false) ?: false,
                     labelLock = call.getString("labelLock").orEmpty(),
-                    labelUnlock = call.getString("labelUnlock").orEmpty(),
                     labelClose = call.getString("labelClose").orEmpty(),
                     vertical = call.getBoolean("vertical", false) ?: false,
                     labelOrientation = call.getString("labelOrientation").orEmpty(),

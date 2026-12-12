@@ -1,12 +1,13 @@
 import type { LyricLine } from "lyric-kit";
+import { findLyricIndex } from "lyric-kit";
 
-import { INTERLUDE_TEXT, isInterludeLine } from "./interlude";
+import { INTERLUDE_GAP_MS, INTERLUDE_TEXT, isBlankLyricLine } from "./interlude";
 
 /** 歌词预览窗口中的一行 */
 export interface PreviewLyricLine {
   /** 渲染用的唯一 key，越界行也保留原始序号 */
   key: string;
-  /** 显示文本，间奏行为 INTERLUDE_TEXT，越界行为空串 */
+  /** 显示文本，等待段为 INTERLUDE_TEXT，越界行为空串 */
   text: string;
   /** 是否为当前播放行，界面据此放大字号并加高亮 */
   isCurrent: boolean;
@@ -23,55 +24,83 @@ const textOf = (line: LyricLine | null): string =>
   line?.words.map((word) => word.word).join("") ?? "";
 
 /**
- * 取以当前行为中心的歌词预览窗口
+ * 判断播放时间是否落在相邻两句之间的等待段
  *
- * 间奏判定基于原始歌词行：窗口只是下标平移，切片前后拿到的是同一个行对象，判定结果一致。
- * 连续间奏行属于同一段空白，只保留一行显示等待点，优先挂在当前行上
+ * 等待段是上一句唱完到下一句开口之间的空档。没有空白行做标记时，短于阈值的空档只是换句停顿，
+ * 不能出等待点；时间还在上一句的演唱区间内时也不能出，否则歌词没唱完就提前跳到了点
+ * @param lines - 已剔除空白行的歌词行
+ * @param blankGaps - 与歌词行同下标，标记该行之后是否夹着空白行
+ * @param index - 当前行索引，早于首句时为 -1
+ * @param position - 当前播放时间（毫秒）
+ * @returns 处于等待段时为 true
+ */
+const isInInterludeGap = (
+  lines: LyricLine[],
+  blankGaps: boolean[],
+  index: number,
+  position: number,
+): boolean => {
+  if (index < 0 || index >= lines.length - 1) return false;
+
+  const current = lines[index];
+  const next = lines[index + 1];
+
+  if (position < current.endTime) return false;
+
+  return blankGaps[index] || next.startTime - current.endTime >= INTERLUDE_GAP_MS;
+};
+
+/**
+ * 按播放时间取以当前行为中心的歌词预览窗口
+ *
+ * 解析结果里的空白行不直接渲染，而是并入「上一句唱完到下一句开口」的等待段：空白行本身就是
+ * 歌词文件给出的间奏标记，它撑开的空档再短也出等待点。LRC 的空白时间戳只用于截断上一句的结束
+ * 时间，解析后自己会被丢弃，这类歌词没有可用的空白行，只能靠相邻两句的空档长度判定。落在等待
+ * 段时中间一行换成等待点，上下两行分别是空档前后的两句
  * @param lines - 解析后的原始歌词行
- * @param currentIndex - 当前行索引，超出范围时整窗补空行
+ * @param position - 当前播放时间（毫秒），已叠加歌词偏移
  * @param size - 窗口行数，取奇数
  * @returns 按显示顺序排列的窗口行
  */
 export const buildPreviewWindow = (
   lines: LyricLine[],
-  currentIndex: number,
+  position: number,
   size: number,
 ): PreviewLyricLine[] => {
   const half = Math.floor(size / 2);
+  const displayLines: LyricLine[] = [];
+  const blankGaps: boolean[] = [];
+
+  for (const line of lines) {
+    if (!isBlankLyricLine(line)) {
+      displayLines.push(line);
+      blankGaps.push(false);
+      continue;
+    }
+
+    // 首句之前的空白行没有对应的上一句，标记落不到等待段上
+    if (displayLines.length > 0) blankGaps[displayLines.length - 1] = true;
+  }
+
+  const currentIndex = findLyricIndex(displayLines, position);
+  const waiting = isInInterludeGap(displayLines, blankGaps, currentIndex, position);
   const rows: PreviewLyricLine[] = [];
-  const interludes: boolean[] = [];
 
   for (let offset = -half; offset <= half; offset += 1) {
-    const index = currentIndex + offset;
-    const line = index >= 0 && index < lines.length ? lines[index] : null;
-    const interlude = line !== null && isInterludeLine(line);
+    // 等待段里当前行被等待点顶掉，它两侧的真句各让出半个窗口
+    const index = waiting && offset < 0 ? currentIndex + offset + 1 : currentIndex + offset;
+    const line = index >= 0 && index < displayLines.length ? displayLines[index] : null;
+    const interlude = waiting && offset === 0;
+    let key = `lyric-empty-${offset}`;
+    if (interlude) key = `lyric-wait-${currentIndex}`;
+    else if (line !== null) key = `lyric-${index}`;
 
     rows.push({
-      key: `lyric-${index}`,
+      key,
       text: interlude ? INTERLUDE_TEXT : textOf(line),
       isCurrent: offset === 0,
       isEdge: Math.abs(offset) === half,
     });
-    interludes.push(interlude);
-  }
-
-  let start = 0;
-  while (start < rows.length) {
-    if (!interludes[start]) {
-      start += 1;
-      continue;
-    }
-
-    let end = start;
-    while (end + 1 < rows.length && interludes[end + 1]) end += 1;
-
-    // 当前行在数组中的下标正好是 half，同一段间奏优先由当前行出点，否则留在最上面一行
-    const keep = start <= half && half <= end ? half : start;
-    for (let index = start; index <= end; index += 1) {
-      if (index !== keep) rows[index].text = "";
-    }
-
-    start = end + 1;
   }
 
   return rows;

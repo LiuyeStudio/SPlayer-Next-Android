@@ -30,8 +30,8 @@ const props = withDefaults(
     collapsed?: boolean;
     /** 挂载时把选中项滚动到可视区中间 */
     centerActiveOnMount?: boolean;
-    /** 选中态配色，neutral 用于不希望用主色强调的列表（如设置分类） */
-    activeVariant?: "primary" | "neutral";
+    /** 选中态配色，neutral 用于不希望用主色强调的列表（如设置分类），none 表示选中项与普通项完全一致 */
+    activeVariant?: "primary" | "neutral" | "none";
   }>(),
   {
     size: "medium",
@@ -53,12 +53,47 @@ const setItemEl = (key: string, el: Element | ComponentPublicInstance | null): v
   else itemEls.delete(key);
 };
 
+/** 菜单容器，选中底色按它的坐标系定位 */
+const navRef = ref<HTMLElement>();
+/** 选中底色的位置与尺寸，随选中项滑动 */
+const pillStyle = ref<Record<string, string>>({});
+/** 首次定位完成前不加过渡，避免从左上角飞入 */
+const pillReady = ref(false);
+
+/**
+ * 把选中底色对齐到当前选中项
+ * @returns 无返回值
+ */
+const updatePill = (): void => {
+  const nav = navRef.value;
+  const el = props.modelValue ? itemEls.get(props.modelValue) : undefined;
+  if (!nav || !el) {
+    pillStyle.value = {};
+    return;
+  }
+  pillStyle.value = {
+    top: `${el.offsetTop}px`,
+    left: `${el.offsetLeft}px`,
+    width: `${el.offsetWidth}px`,
+    height: `${el.offsetHeight}px`,
+  };
+  if (!pillReady.value) requestAnimationFrame(() => (pillReady.value = true));
+};
+
 onMounted(() => {
+  nextTick(updatePill);
   if (!props.centerActiveOnMount) return;
   const key = props.modelValue;
   if (!key) return;
   nextTick(() => itemEls.get(key)?.scrollIntoView({ block: "center" }));
 });
+
+useResizeObserver(navRef, () => nextTick(updatePill));
+watch(
+  () => [props.modelValue, props.items, props.collapsed, props.activeVariant],
+  () => nextTick(updatePill),
+  { deep: true },
+);
 
 const sizeClass = computed(() => {
   const collapsed = props.collapsed;
@@ -95,16 +130,39 @@ const handleSelect = (item: SMenuItem) => {
   emit("select", item.key);
 };
 
-/** 选中态配色：neutral 用中性底色，避免列表整体被主色强调 */
-const activeClass = computed(() =>
-  props.activeVariant === "neutral"
-    ? "bg-on-surface/10 text-on-surface"
-    : "bg-primary/10 text-primary",
-);
+/** 选中态配色：neutral 用中性底色避免主色强调，none 不留底色也不改变文字颜色（设置分类列表用） */
+const activeClass = computed(() => {
+  if (props.activeVariant === "none") return "";
+  return props.activeVariant === "neutral" ? "text-on-surface" : "text-primary";
+});
+
+/** 选中底色的配色，none 不渲染底色 */
+const pillClass = computed(() => {
+  if (props.activeVariant === "neutral") return "bg-on-surface/10";
+  if (props.activeVariant === "primary") return "bg-primary/10";
+  return "";
+});
 </script>
 
 <template>
-  <nav class="flex flex-col gap-1">
+  <nav ref="navRef" class="relative flex flex-col gap-1">
+    <!-- 选中底色：单独一层随选中项滑动，避免逐项底色生硬切换 -->
+    <div
+      v-if="pillClass && pillStyle.height"
+      class="pointer-events-none absolute rounded-lg"
+      :class="[
+        pillReady
+          ? 'transition-[top,left,width,height] duration-300 ease-[cubic-bezier(0.4,0,0.2,1)]'
+          : '',
+        pillClass,
+      ]"
+      :style="pillStyle"
+    >
+      <span
+        v-if="activeVariant === 'primary'"
+        class="absolute left-0 top-2 bottom-2 w-0.75 rounded-full bg-primary"
+      />
+    </div>
     <template v-for="item in items" :key="item.key">
       <!-- 分隔线 -->
       <SDivider v-if="item.type === 'divider'" class="mx-1" />
@@ -132,7 +190,9 @@ const activeClass = computed(() =>
           class="relative flex items-center rounded-lg cursor-pointer select-none overflow-hidden whitespace-nowrap no-underline transition-[background-color,color,height,padding] duration-250 lt-md:min-h-11"
           :class="[
             item.showCover ? sizeClass.coverItem : sizeClass.item,
-            modelValue === item.key ? activeClass : 'text-on-surface/80 menu-row-idle',
+            modelValue === item.key && activeVariant !== 'none'
+              ? activeClass
+              : 'text-on-surface/80 menu-row-idle',
             item.disabled ? 'opacity-40 pointer-events-none' : '',
           ]"
           @click="handleSelect(item)"
@@ -164,12 +224,6 @@ const activeClass = computed(() =>
           >
             <component :is="item.trailing" />
           </div>
-          <Transition name="fade">
-            <span
-              v-if="modelValue === item.key && activeVariant === 'primary'"
-              class="absolute left-0 top-2 bottom-2 w-0.75 rounded-full bg-primary"
-            />
-          </Transition>
         </component>
       </STooltip>
     </template>

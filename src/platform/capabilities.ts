@@ -25,6 +25,9 @@ export type Capability =
   | "automix"
   | "audioCapture"
   | "tagEditor"
+  /** 云盘数据能力：列表、删除与歌曲纠错，两端都走网易云 weapi */
+  | "cloudDrive"
+  /** 云盘上传能力：需要原生二进制上传通道，Android 侧暂缺 */
   | "cloudUpload"
   | "aiModel"
   | "motionCover"
@@ -55,6 +58,7 @@ const DESKTOP_CAPABILITIES: Record<Capability, boolean> = {
   automix: true,
   audioCapture: true,
   tagEditor: true,
+  cloudDrive: true,
   cloudUpload: true,
   aiModel: true,
   motionCover: true,
@@ -84,8 +88,9 @@ const ANDROID_CAPABILITIES: Record<Capability, boolean> = {
   externalApi: false,
   autoUpdate: false,
   automix: false,
-  audioCapture: false,
+  audioCapture: true,
   tagEditor: false,
+  cloudDrive: true,
   cloudUpload: false,
   aiModel: false,
   motionCover: false,
@@ -110,8 +115,11 @@ export const can = (capability: Capability): boolean => capabilities[capability]
 /**
  * 本机可以直接搜索的在线平台
  *
- * 只列出官方接口真正可用的平台：Android 没有 QQ 音乐与酷狗的等价实现，
- * 这两个平台的内容只能通过音源插件自己的搜索动作获得，不应额外生成内置平台 tab
+ * 只列出官方接口真正可用的平台：Android 侧官方实现覆盖网易云、酷我、咪咕、
+ * QQ 音乐与酷狗（后两者只用匿名接口，会员曲目由音源插件补齐）；
+ * 桌面端没有酷我与咪咕的官方实现，因此两边列表不同
  */
 export const searchablePlatforms: readonly Platform[] =
-  platform === "android" ? ["netease"] : ["netease", "qqmusic", "kugou"];
+  platform === "android"
+    ? ["netease", "kuwo", "migu", "qqmusic", "kugou"]
+    : ["netease", "qqmusic", "kugou"];

@@ -1,0 +1,12 @@
+<!-- 切到竖排：三列文字，末列短一截，与横排的三行图标同构 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:pathData="M7,5 V19 M12,5 V19 M17,5 V14"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="2" />
+</vector>

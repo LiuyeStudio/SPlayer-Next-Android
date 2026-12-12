@@ -9,6 +9,7 @@
 
 import type { Track } from "@shared/types/player";
 import type { MusicSearchCandidate, PluginQuality } from "@shared/types/plugin";
+import { kwMusicRidOf, kwRidOf } from "@shared/utils/platformIds";
 
 /** LX 音源脚本使用的音质串，按码率由低到高排列 */
 export const LX_QUALITY_ORDER = ["128k", "192k", "320k", "flac", "flac24bit"] as const;
@@ -106,6 +107,29 @@ const intervalOf = (durationMs: number): string | null => {
  */
 const isKugouHash = (value: string): boolean => /^[0-9a-fA-F]{32}$/.test(value);
 
+/** 宿主拼出的插件曲目 id 前缀，形如 `plugin:插件:音源:歌曲` */
+const PLUGIN_TRACK_PREFIX = "plugin:";
+
+/**
+ * 还原插件曲目 id 里的源内歌曲 id
+ *
+ * 插件搜索返回的曲目 id 会被宿主拼成 `plugin:插件:音源:歌曲` 以保持全局唯一，
+ * 但脚本要的是最后那段源内 id，其余部分只对宿主有意义
+ * @param value - 宿主曲目 id 或源内 id
+ * @returns 源内 id，没有前缀时原样返回
+ */
+export const unwrapPluginTrackId = (value: string): string => {
+  if (!value.startsWith(PLUGIN_TRACK_PREFIX)) return value;
+  const segments = value.split(":");
+  // 段的顺序是 plugin / 插件 id / 音源 key / 源内歌曲 id，末段才是脚本要的
+  if (segments.length < 4) return value;
+  try {
+    return decodeURIComponent(segments.slice(3).join(":")) || value;
+  } catch {
+    return value;
+  }
+};
+
 /**
  * 展开插件搜索候选携带的原始字段
  *
@@ -148,7 +172,7 @@ export const buildPluginMusicInfo = (
   const seedMeta =
     seed.meta && typeof seed.meta === "object" ? (seed.meta as Record<string, unknown>) : {};
   const lxQuality = resolveLxQuality(quality);
-  const id = firstOf(track.id, seed.id, seed.songmid);
+  const id = firstOf(unwrapPluginTrackId(track.id), seed.id, seed.songmid);
   const albumId = firstOf(seed.albumId, seedMeta.albumId, track.album?.id);
   const albumName = firstOf(seed.albumName, seedMeta.albumName, track.album?.name);
   const interval = intervalOf(track.duration);
@@ -163,6 +187,8 @@ export const buildPluginMusicInfo = (
   const hash = firstOf(seed.hash, seedMeta.hash, isKugouHash(id) ? id : "");
   const isQQ = pluginSource === "tx" || pluginSource === "qqmusic";
   const isKugou = pluginSource === "kg" || pluginSource === "kugou";
+  const isKuwo = pluginSource === "kw" || pluginSource === "kuwo";
+  const isMigu = pluginSource === "mg" || pluginSource === "migu";
   const strMediaMid = firstOf(
     seed.strMediaMid,
     seed.mediaMid,
@@ -172,9 +198,20 @@ export const buildPluginMusicInfo = (
   );
   const albumMid = firstOf(seed.albumMid, seedMeta.albumMid, isQQ ? albumId : "");
   const albumAudioId = firstOf(seed.albumAudioId, seed.album_audio_id, isKugou ? track.extId : "");
-  const copyrightId = firstOf(seed.copyrightId, seed.copyright_id, seed.contentId);
-  const rid = firstOf(seed.rid, seed.musicrid, seed.songId);
-  const musicrid = firstOf(seed.musicrid, seed.rid ? `MUSIC_${seed.rid}` : "");
+  // 咪咕脚本认 copyrightId，宿主搜索结果把它存在 extId 上
+  const copyrightId = firstOf(
+    seed.copyrightId,
+    seed.copyright_id,
+    seed.contentId,
+    isMigu ? track.extId : "",
+  );
+  // 酷我脚本认 rid 与 musicrid，官方搜索结果只有 id 可用，在这里补前缀
+  const rid = firstOf(seed.rid, seed.musicrid, seed.songId, isKuwo ? kwRidOf(id) : "");
+  const musicrid = firstOf(
+    seed.musicrid,
+    seed.rid ? `MUSIC_${seed.rid}` : "",
+    isKuwo ? kwMusicRidOf(rid) : "",
+  );
   const songId = firstOf(seed.songId, seedMeta.songId, track.extId, id);
 
   const meta: Record<string, unknown> = {

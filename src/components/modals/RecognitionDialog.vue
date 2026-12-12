@@ -4,11 +4,17 @@ import type { RecognitionCandidate } from "@shared/types/recognition";
 import { songsByIds as getNeteaseSongsByIds } from "@/apis/song/netease";
 import { toast } from "@/composables/useToast";
 import { useRecognitionSession } from "@/composables/useRecognitionSession";
+import { pageCountOf, pageSlice, type RecognitionSource } from "@/services/recognition/sources";
 import { isMac } from "@/utils/config";
 import * as player from "@/core/player";
 import { withPicSize } from "@/utils/format/netease";
 import IconLucideArrowLeft from "~icons/lucide/arrow-left";
 import IconLucideAudioWaveform from "~icons/lucide/audio-waveform";
+import IconLucideCheck from "~icons/lucide/check";
+import IconLucideChevronLeft from "~icons/lucide/chevron-left";
+import IconLucideChevronRight from "~icons/lucide/chevron-right";
+import IconLucideMic from "~icons/lucide/mic";
+import IconLucideMonitorSpeaker from "~icons/lucide/monitor-speaker";
 import IconLucidePlay from "~icons/lucide/play";
 import IconLucideSearch from "~icons/lucide/search";
 
@@ -17,11 +23,35 @@ const router = useRouter();
 const props = defineProps<{ open: boolean }>();
 const emit = defineEmits<{ "update:open": [value: boolean] }>();
 const session = useRecognitionSession();
-const { phase, level, candidates, error, supported, source } = session;
+const { phase, level, candidates, error, supported, source, sources } = session;
 
 const isBusy = computed(() => ["capturing", "fingerprinting", "matching"].includes(phase.value));
+/** 只有一个可用音源时不占地方，保持原来的简洁布局 */
+const showSourcePicker = computed(() => sources.value.length > 1);
+const pageCount = computed(() => pageCountOf(sources.value.length));
+
+/** idle 没有文案块，高度按内容收敛，避免底部留出大片空白 */
+const dialogHeight = computed(() => {
+  if (!showSourcePicker.value) return "240px";
+  return pageCount.value > 1 ? "min(360px, 88dvh)" : "min(320px, 88dvh)";
+});
+const page = ref(0);
+const pageSources = computed(() => pageSlice(sources.value, page.value));
 const trackCache = shallowRef(new Map<string, Track>());
 const playingId = ref<string | null>(null);
+
+/** 选中音源，卡片点击与键盘操作共用 */
+const selectSource = (item: RecognitionSource): void => {
+  source.value = item;
+};
+
+/**
+ * 切换音源列表页码
+ * @param next - 目标页码，越界时收敛到有效范围
+ */
+const goPage = (next: number): void => {
+  page.value = Math.min(Math.max(next, 0), pageCount.value - 1);
+};
 
 watch(candidates, () => {
   trackCache.value = new Map();
@@ -32,8 +62,12 @@ watch(phase, (value) => {
   if (value === "error") {
     const code = error.value?.code ?? "unknown";
     const key =
-      isMac && source.value === "system" && code === "silent-input" ? "silent-system-mac" : code;
-    toast.error(t(`recognition.error.${key}`, { source: t(`recognition.source.${source.value}`) }));
+      isMac && source.value.kind === "system" && code === "silent-input"
+        ? "silent-system-mac"
+        : code;
+    toast.error(
+      t(`recognition.error.${key}`, { source: t(`recognition.source.${source.value.kind}`) }),
+    );
     session.reset();
     return;
   }
@@ -47,8 +81,10 @@ watch(phase, (value) => {
 watch(
   () => props.open,
   (value) => {
-    if (value) session.reset();
-    else session.stop(false);
+    if (value) {
+      page.value = 0;
+      session.reset();
+    } else session.stop(false);
   },
 );
 
@@ -96,7 +132,7 @@ const onOpenUpdate = (value: boolean): void => {
 };
 
 const start = (): void => {
-  void session.start(source.value);
+  void session.start();
 };
 </script>
 
@@ -106,67 +142,129 @@ const start = (): void => {
     :destroy-on-close="true"
     :title="t('recognition.title')"
     width="420px"
-    height="360px"
+    :height="dialogHeight"
     :content-style="{ padding: '0 20px' }"
     @update:open="onOpenUpdate"
   >
     <div class="flex h-full min-h-0 flex-col">
-      <div
-        v-if="phase === 'idle' || isBusy"
-        class="flex min-h-0 flex-1 flex-col text-center"
-        aria-live="polite"
-      >
+      <!-- 只有开始识别之后才展示波形与阶段文字 -->
+      <div v-if="isBusy" class="flex min-h-0 flex-1 flex-col text-center" aria-live="polite">
         <div class="flex flex-1 flex-col items-center justify-center">
-          <div class="relative mb-3 size-20 shrink-0" aria-hidden="true">
-            <div
-              class="absolute inset-0 flex items-center justify-center rounded-full bg-primary/10 text-primary transition-[opacity,scale,filter] duration-240 ease-[cubic-bezier(0.2,0,0,1)]"
-              :class="
-                isBusy
-                  ? 'pointer-events-none scale-25 opacity-0 blur-1'
-                  : 'scale-100 opacity-100 blur-0'
-              "
-            >
-              <IconLucideAudioWaveform class="size-9" />
-            </div>
-            <div
-              class="absolute inset-0 flex items-center justify-center gap-1 transition-[opacity,scale,filter] duration-240 ease-[cubic-bezier(0.2,0,0,1)]"
-              :class="
-                isBusy
-                  ? 'scale-100 opacity-100 blur-0'
-                  : 'pointer-events-none scale-25 opacity-0 blur-1'
-              "
-            >
-              <span
-                v-for="(height, index) in bars"
-                :key="index"
-                class="h-10 w-1 origin-center rounded-full bg-primary transition-transform duration-150"
-                :style="{ transform: `scaleY(${height})` }"
-              />
-            </div>
+          <div class="mb-3 flex h-10 shrink-0 items-center gap-1" aria-hidden="true">
+            <span
+              v-for="(height, index) in bars"
+              :key="index"
+              class="h-10 w-1 origin-center rounded-full bg-primary transition-transform duration-150"
+              :style="{ transform: `scaleY(${height})` }"
+            />
           </div>
 
           <div class="flex h-12 shrink-0 flex-col items-center">
-            <p class="text-sm font-medium text-on-surface">
-              {{ isBusy ? t(`recognition.phase.${phase}`) : t("recognition.description") }}
-            </p>
+            <p class="text-sm font-medium text-on-surface">{{ t(`recognition.phase.${phase}`) }}</p>
             <p class="mt-1 max-w-80 text-xs leading-5 text-on-surface-variant/60 text-pretty">
-              {{ isBusy ? t(`recognition.source.${source}`) : t(`recognition.hint.${source}`) }}
+              {{ t(`recognition.source.${source.kind}`) }}
             </p>
           </div>
         </div>
+      </div>
 
-        <div
-          v-if="phase === 'idle' && supported"
-          class="mt-auto flex h-8 shrink-0 items-center justify-center"
-        >
-          <div class="flex items-center gap-5">
-            <span class="text-xs text-on-surface-variant/60">
+      <div v-else-if="phase === 'idle'" class="flex min-h-0 flex-1 flex-col">
+        <div v-if="showSourcePicker" class="my-auto shrink-0">
+          <div class="mb-1.5 flex items-center justify-between px-0.5">
+            <span class="text-[11px] text-on-surface-variant/60">
               {{ t("recognition.sourceLabel") }}
             </span>
-            <SRadioGroup v-model:value="source" size="small" class="flex gap-4">
-              <SRadio value="system" :label="t('recognition.source.system')" />
-              <SRadio value="microphone" :label="t('recognition.source.microphone')" />
-            </SRadioGroup>
+            <span v-if="pageCount > 1" class="text-[11px] tabular-nums text-on-surface-variant/40">
+              {{ page + 1 }} / {{ pageCount }}
+            </span>
+          </div>
+
+          <!-- 视口高度固定，翻页时网格不会撑大弹窗 -->
+          <div :class="pageCount > 1 ? 'h-40 sm:h-[6.5rem]' : undefined">
+            <div
+              role="radiogroup"
+              :aria-label="t('recognition.sourceLabel')"
+              class="grid grid-cols-2 gap-2 sm:grid-cols-3"
+            >
+              <div
+                v-for="item in pageSources"
+                :key="item.id"
+                role="radio"
+                tabindex="0"
+                :aria-checked="source.id === item.id"
+                class="flex h-12 cursor-pointer items-center gap-2 rounded-xl border border-solid p-2.5 outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-primary/50"
+                :class="
+                  source.id === item.id
+                    ? 'border-primary/60 bg-primary/10'
+                    : 'border-outline-variant/25 hover:bg-on-surface/5'
+                "
+                @click="selectSource(item)"
+                @keydown.enter.prevent="selectSource(item)"
+                @keydown.space.prevent="selectSource(item)"
+              >
+                <component
+                  :is="item.kind === 'system' ? IconLucideMonitorSpeaker : IconLucideMic"
+                  class="size-4 shrink-0"
+                  :class="source.id === item.id ? 'text-primary' : 'text-on-surface-variant/70'"
+                />
+                <div class="min-w-0 flex-1 text-left">
+                  <p class="line-clamp-1 text-xs font-medium leading-4 text-on-surface">
+                    {{ item.label }}
+                  </p>
+                  <p
+                    v-if="item.deviceId"
+                    class="line-clamp-1 text-[10px] leading-3 text-on-surface-variant/50"
+                  >
+                    {{ t("recognition.source.current") }}
+                  </p>
+                </div>
+                <IconLucideCheck
+                  v-if="source.id === item.id"
+                  class="size-3.5 shrink-0 text-primary"
+                  aria-hidden="true"
+                />
+                <span v-if="source.id === item.id" class="sr-only">
+                  {{ t("recognition.source.selected") }}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div v-if="pageCount > 1" class="mt-1 flex items-center justify-center gap-1">
+            <SButton
+              variant="ghost"
+              circle
+              size="tiny"
+              :disabled="page === 0"
+              :aria-label="t('recognition.source.prevPage')"
+              @click="goPage(page - 1)"
+            >
+              <template #icon><IconLucideChevronLeft /></template>
+            </SButton>
+            <button
+              v-for="index in pageCount"
+              :key="index"
+              type="button"
+              class="grid size-5 place-items-center rounded-full outline-none transition-colors duration-150 focus-visible:bg-on-surface/8"
+              :aria-label="t('recognition.source.page', { page: index })"
+              :aria-current="index - 1 === page ? 'page' : undefined"
+              @click="goPage(index - 1)"
+            >
+              <span
+                class="size-1.5 rounded-full transition-colors duration-150"
+                :class="index - 1 === page ? 'bg-primary' : 'bg-on-surface/20'"
+              />
+            </button>
+            <SButton
+              variant="ghost"
+              circle
+              size="tiny"
+              :disabled="page === pageCount - 1"
+              :aria-label="t('recognition.source.nextPage')"
+              @click="goPage(page + 1)"
+            >
+              <template #icon><IconLucideChevronRight /></template>
+            </SButton>
           </div>
         </div>
       </div>

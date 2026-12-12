@@ -15,23 +15,19 @@ import {
   createPlayerApi,
 } from "./adapters/playback";
 import { createDownloadApi, createLibraryApi, createPlaylistApi } from "./adapters/library";
-import {
-  createApisApi,
-  createCommentsApi,
-  createLastfmApi,
-  createRecognitionApi,
-  createStreamingApi,
-} from "./adapters/streaming";
+import { createApisApi, createLastfmApi, createStreamingApi } from "./adapters/streaming";
+import { createRecognitionApi } from "./recognition/session";
+import { createCommentsApi } from "./comments";
 import { createLyricsApi, createOpenccApi } from "./adapters/lyrics";
 import { createDesktopLyricApi } from "./adapters/desktop-lyric";
 import {
-  createCloudApi,
   createDynamicIslandApi,
   createExternalApiGroup,
   createMcpGroup,
   createTaskbarLyricApi,
   createWindowApi,
 } from "./adapters/unsupported";
+import { createCloudApi } from "./cloud/api";
 import { createPluginsApi } from "./plugin-host";
 import type { AppApi } from "./types";
 

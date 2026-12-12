@@ -251,6 +251,15 @@ export const useSettingsStore = defineStore(
     /** 系统配置 - 传递主进程 */
     const system = reactive<SystemConfig>(structuredClone(defaultSystemConfig));
 
+    /** 本次会话是否已拉到真实配置；持久化会带回上次会话的状态，所以只放在内存里 */
+    const sessionLoaded = ref(false);
+
+    /** 系统配置是否已从主进程加载完成；引导门禁靠它区分「默认值」与真实状态 */
+    const systemLoaded = computed(() => sessionLoaded.value);
+
+    /** 进行中的系统配置拉取，并发调用复用同一次请求 */
+    let systemLoadTask: Promise<void> | null = null;
+
     /** 桌面歌词窗口是否打开；由主进程广播 */
     const isDesktopLyricOpen = ref(false);
 
@@ -283,14 +292,35 @@ export const useSettingsStore = defineStore(
       }
     };
 
-    /** 从主进程拉取后端配置 */
+    /**
+     * 从主进程拉取后端配置
+     *
+     * 只有成功读到配置才置 systemLoaded，失败时不置位，避免把默认值当成真实状态
+     */
     const syncSystem = async (): Promise<void> => {
-      try {
-        deepAssign(
-          system as unknown as Record<string, unknown>,
-          (await window.api.config.getAll()) as unknown as Record<string, unknown>,
-        );
-      } catch {}
+      systemLoadTask ??= (async () => {
+        try {
+          deepAssign(
+            system as unknown as Record<string, unknown>,
+            (await window.api.config.getAll()) as unknown as Record<string, unknown>,
+          );
+          sessionLoaded.value = true;
+        } catch (err) {
+          console.error("[settings] config.getAll failed", err);
+        }
+      })().finally(() => {
+        systemLoadTask = null;
+      });
+      await systemLoadTask;
+    };
+
+    /**
+     * 等待系统配置首次加载完成
+     *
+     * 已加载过则立即返回，供路由门禁在冷启动时等待真实状态
+     */
+    const ensureSystemLoaded = async (): Promise<void> => {
+      if (!systemLoaded.value) await syncSystem();
     };
 
     /** IPC 订阅取消回调集合 */
@@ -378,10 +408,12 @@ export const useSettingsStore = defineStore(
       preset,
       lyric,
       system,
+      systemLoaded,
       isDesktopLyricOpen,
       isDynamicIslandOpen,
       isTaskbarLyricOpen,
       syncSystem,
+      ensureSystemLoaded,
       setSystem,
       afterLocalChange,
     };

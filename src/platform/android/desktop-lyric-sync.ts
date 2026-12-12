@@ -17,8 +17,11 @@ import {
   type NativeOverlayStyle,
 } from "./plugins/lyricOverlay";
 
-/** 播放进度重锚间隔，5Hz；行内高亮由原生 4Hz 自行插值，两者都不超过 10Hz */
+/** 播放进度重锚间隔，5Hz；行内高亮由原生按帧自行插值，重锚只负责纠偏 */
 const PLAYBACK_PUSH_MS = 200;
+
+/** 样式合并窗口；拖滑条会连发几十次变化，只把稳定后的值过桥一次 */
+const STYLE_PUSH_MS = 120;
 
 /** 同步器是否已安装，避免 HMR 重复挂定时器 */
 let installed = false;
@@ -60,11 +63,17 @@ const toNativeStyle = (config: DesktopLyricSettings): NativeOverlayStyle => ({
   showTranslation: config.showTranslation,
   align: config.align,
   opacity: config.opacity ?? 1,
+  maxWidth: config.maxWidth ?? 0,
+  maxHeight: config.maxHeight ?? 0,
   wordByWord: config.wordByWord,
+  animation: config.animation,
   locked: config.locked,
   labelLock: i18n.global.t("settings.desktopLyricOverlay.lock"),
   labelUnlock: i18n.global.t("settings.desktopLyricOverlay.unlock"),
   labelClose: i18n.global.t("settings.desktopLyricOverlay.close"),
+  vertical: config.orientation === "vertical",
+  labelOrientation: i18n.global.t("settings.desktopLyricOverlay.orientation"),
+  labelLocked: i18n.global.t("settings.desktopLyricOverlay.locked"),
 });
 
 /**
@@ -81,6 +90,8 @@ export const installDesktopLyricSync = async (): Promise<void> => {
   const mediaStore = useMediaStore();
   const statusStore = useStatusStore();
   let timer: number | undefined;
+  /** 样式合并定时器 */
+  let styleTimer: number | undefined;
   /** 浮窗是否打开，关闭时 watcher 不再过桥 */
   let active = false;
   /** 上一次推送的歌词签名，同一份歌词（含空歌词）不重复过桥 */
@@ -106,6 +117,15 @@ export const installDesktopLyricSync = async (): Promise<void> => {
     void lyricOverlayPlugin.setStyle(toNativeStyle(settingsStore.system.desktopLyric));
   };
 
+  /** 合并连续变更：滑条拖动中不过桥，松手后只下发一次，避免浮窗跟着每一档重排 */
+  const scheduleStyle = (): void => {
+    if (styleTimer !== undefined) window.clearTimeout(styleTimer);
+    styleTimer = window.setTimeout(() => {
+      styleTimer = undefined;
+      pushStyle();
+    }, STYLE_PUSH_MS);
+  };
+
   /** 重锚播放进度，原生据此插值 */
   const pushPlayback = (): void => {
     if (!active) return;
@@ -120,6 +140,10 @@ export const installDesktopLyricSync = async (): Promise<void> => {
   const start = (): void => {
     active = true;
     linesSignature = "";
+    if (styleTimer !== undefined) {
+      window.clearTimeout(styleTimer);
+      styleTimer = undefined;
+    }
     pushLines();
     pushStyle();
     pushPlayback();
@@ -130,6 +154,10 @@ export const installDesktopLyricSync = async (): Promise<void> => {
   const stop = (): void => {
     active = false;
     linesSignature = "";
+    if (styleTimer !== undefined) {
+      window.clearTimeout(styleTimer);
+      styleTimer = undefined;
+    }
     if (timer === undefined) return;
     window.clearInterval(timer);
     timer = undefined;
@@ -137,8 +165,8 @@ export const installDesktopLyricSync = async (): Promise<void> => {
 
   watch(() => mediaStore.parsedLyric, pushLines);
   watch(() => mediaStore.track, pushLines);
-  watch(() => settingsStore.system.desktopLyric, pushStyle, { deep: true });
-  watch(() => settingsStore.locale, pushStyle);
+  watch(() => settingsStore.system.desktopLyric, scheduleStyle, { deep: true });
+  watch(() => settingsStore.locale, scheduleStyle);
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible" && getDesktopLyricOpen()) pushPlayback();
   });

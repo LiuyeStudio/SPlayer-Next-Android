@@ -587,4 +587,36 @@ describe("lyric loader", () => {
     });
     expect(media.activeLyric?.platform).toBe("netease");
   });
+
+  it("原生曲终推进：换歌后上一首迟到的歌词不会回填，通知栏同步拿到新曲", async () => {
+    const media = useMediaStore();
+    const pending = Promise.withResolvers<unknown>();
+    mockResolveOnlineByPreference.mockImplementation(async (track: Track) =>
+      track.id === "song_A" ? pending.promise : null,
+    );
+
+    media.setTrack(createTrack("song_A"));
+    const staleLoad = loadForTrack(null);
+
+    // 原生曲尾自行推进到下一首：只对齐曲目并重拉歌词，不重新装载音频
+    media.setTrack(createTrack("song_B"));
+    await loadForTrack(null);
+    expect(media.parsedLyric).toEqual([]);
+    expect(mockWindowApi.nowPlaying.update).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        track: expect.objectContaining({ id: "song_B" }),
+        lyric: [],
+      }),
+    );
+
+    // 上一首的歌词请求晚到，不得回填到新曲
+    pending.resolve({
+      source: { source: "online", format: "lrc", platform: "netease" },
+      input: { content: "[00:01.00]上一首迟到的歌词" },
+    });
+    await staleLoad;
+    expect(media.track?.id).toBe("song_B");
+    expect(media.parsedLyric).toEqual([]);
+    expect(media.activeLyric).toBeNull();
+  });
 });

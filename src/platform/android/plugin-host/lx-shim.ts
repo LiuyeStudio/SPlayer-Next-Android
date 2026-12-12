@@ -17,7 +17,7 @@ import type {
   SourceCapability,
 } from "@shared/types/plugin";
 import { PluginErrorCodes } from "@shared/defaults/plugin-api";
-import { resolveLxQuality } from "@/services/pluginMusicInfo";
+import { resolveLxQuality, unwrapPluginTrackId } from "@/services/pluginMusicInfo";
 import { PluginBuffer, bufferApi } from "./buffer";
 import { aesEncrypt, md5, randomBytes, rsaNoPadding } from "./crypto";
 import { deflate, inflate } from "./zlib";
@@ -213,6 +213,9 @@ const nestedText = (value: unknown): string => {
   return "";
 };
 
+/** 搜索结果缓存条数上限，超出后按插入顺序淘汰 */
+const SEARCH_CACHE_LIMIT = 400;
+
 /**
  * 从脚本搜索结果里取出候选数组
  * @param raw - 脚本 `musicSearch` 的返回值
@@ -250,18 +253,18 @@ const toSearchCandidate = (raw: unknown): Record<string, unknown> | null => {
   const cover = nestedText(item.img ?? item.pic ?? item.picUrl ?? item.cover ?? meta.picUrl);
   // lx 的 interval 是秒，宿主统一用毫秒
   const seconds = Number(item.interval ?? item.duration);
+  const songmid = nestedText(item.songmid) || id;
+  const hash = nestedText(item.hash);
   // 取址时脚本按源读各自的标识（rid / copyrightId / albumAudioId / mediaMid），这些只存在于
-  // 搜索结果里，所以整条原样带上，取址环节再展开到 musicInfo 顶层
+  // 搜索结果里；宿主只保留 extra 里的附加字段，所以整条原始结果都塞进 extra，取址时再展开
   return {
-    ...item,
     id,
     name,
     singer: nestedText(item.singer ?? item.artist ?? item.ar) || undefined,
     album: nestedText(item.albumName ?? item.album ?? item.al) || undefined,
     cover: cover || undefined,
     durationMs: Number.isFinite(seconds) && seconds > 0 ? Math.round(seconds * 1000) : undefined,
-    songmid: nestedText(item.songmid) || id,
-    hash: nestedText(item.hash) || undefined,
+    extra: { ...item, id, songmid, ...(hash ? { hash } : {}) },
   };
 };
 
@@ -315,17 +318,23 @@ const normalizeSources = (
  * @param raw - 宿主侧歌曲信息
  * @param source - 音源 key
  * @param quality - 本次请求的 lx 音质串
+ * @param fallback - 上次搜索该曲时缓存的原始结果，用来补齐宿主没带的标识
  * @returns 补全后的歌曲信息
  */
 const normalizeLxMusicInfo = (
   raw: MusicUrlReq["musicInfo"] | undefined,
   source: string,
   quality: string,
+  fallback: Record<string, unknown> = {},
 ): LxMusicInfo => {
   const info = (raw ?? { songmid: "" }) as Record<string, unknown>;
   const meta =
     typeof info.meta === "object" && info.meta !== null
       ? (info.meta as Record<string, unknown>)
+      : {};
+  const fallbackMeta =
+    typeof fallback.meta === "object" && fallback.meta !== null
+      ? (fallback.meta as Record<string, unknown>)
       : {};
 
   /**
@@ -334,7 +343,7 @@ const normalizeLxMusicInfo = (
    * @returns 去空白后的文本，缺失时为空串
    */
   const textAt = (key: string): string => {
-    const value = info[key] ?? meta[key];
+    const value = info[key] ?? meta[key] ?? fallback[key] ?? fallbackMeta[key];
     if (typeof value === "string") return value.trim();
     if (typeof value === "number" && Number.isFinite(value)) return String(value);
     return "";
@@ -345,9 +354,11 @@ const normalizeLxMusicInfo = (
   const albumName = textAt("albumName");
   const albumId = textAt("albumId");
   const interval = typeof info.interval === "string" ? info.interval : null;
-  const img = (info.img ?? info.pic ?? meta.picUrl ?? null) as string | null;
-  const songmid = textAt("songmid") || textAt("id");
-  const id = textAt("id") || songmid;
+  const img = (info.img ?? info.pic ?? meta.picUrl ?? info.picUrl ?? fallback.img ?? null) as
+    string | null;
+  // 调用方可能把整条宿主 Track.id 当 songmid 传下来，脚本只认原始标识
+  const songmid = unwrapPluginTrackId(textAt("songmid") || textAt("id"));
+  const id = unwrapPluginTrackId(textAt("id")) || songmid;
   const isKugou = source === "kg" || source === "kugou";
   const strMediaMid = textAt("strMediaMid") || textAt("mediaMid");
 
@@ -355,7 +366,7 @@ const normalizeLxMusicInfo = (
   const identifiers: Record<string, string> = {
     id,
     songmid,
-    songId: textAt("songId") || id,
+    songId: unwrapPluginTrackId(textAt("songId")) || id,
     hash: textAt("hash") || (isKugou && /^[0-9a-f]{32}$/i.test(id) ? id : ""),
     strMediaMid,
     mediaMid: textAt("mediaMid") || strMediaMid,
@@ -507,6 +518,55 @@ export const buildLxShim = (deps: LxShimDeps): LxShim => {
   const initedHandlers: Array<(payload: Record<string, unknown>) => void> = [];
   // 脚本声明的音质白名单，取址时按它把宿主音质就近降级，否则会报「不支持音质」
   let declaredQualities: Record<string, string[]> = {};
+  // 搜索结果按「音源:标识」缓存，取址时补齐宿主没带上的 hash / strMediaMid / rid 等字段
+  const searchCache = new Map<string, Record<string, unknown>>();
+
+  /**
+   * 记住一条搜索候选，供后续取址补齐标识
+   * @param source - 音源 key
+   * @param candidate - 归一后的搜索候选
+   */
+  const rememberCandidate = (source: string, candidate: Record<string, unknown>): void => {
+    const extra =
+      typeof candidate.extra === "object" && candidate.extra !== null
+        ? (candidate.extra as Record<string, unknown>)
+        : {};
+    // 归一后的候选只有宿主字段，脚本要的 hash / strMediaMid / rid 都留在 extra 里，合并后再存
+    const flat = { ...extra, ...candidate };
+    const keys = [flat.id, flat.songmid, flat.hash].filter(
+      (item): item is string => typeof item === "string" && item.length > 0,
+    );
+    for (const key of keys) {
+      const cacheKey = `${source}:${key}`;
+      searchCache.delete(cacheKey);
+      searchCache.set(cacheKey, flat);
+    }
+    while (searchCache.size > SEARCH_CACHE_LIMIT) {
+      const oldest = searchCache.keys().next().value;
+      if (oldest === undefined) break;
+      searchCache.delete(oldest);
+    }
+  };
+
+  /**
+   * 按歌曲标识取回搜索结果
+   * @param source - 音源 key
+   * @param musicInfo - 宿主传入的歌曲信息
+   * @returns 命中的候选，未命中时为空对象
+   */
+  const lookupCandidate = (source: string, musicInfo: unknown): Record<string, unknown> => {
+    const info = (musicInfo ?? {}) as Record<string, unknown>;
+    const meta =
+      typeof info.meta === "object" && info.meta !== null
+        ? (info.meta as Record<string, unknown>)
+        : {};
+    for (const value of [info.songmid, info.id, info.songId, meta.songId, info.hash]) {
+      if (typeof value !== "string" && typeof value !== "number") continue;
+      const hit = searchCache.get(`${source}:${unwrapPluginTrackId(String(value))}`);
+      if (hit) return hit;
+    }
+    return {};
+  };
 
   /**
    * 触发脚本注册的 inited 处理器
@@ -736,7 +796,12 @@ export const buildLxShim = (deps: LxShimDeps): LxShim => {
         action: "musicUrl",
         info: {
           type: quality,
-          musicInfo: normalizeLxMusicInfo(request.musicInfo, source, quality),
+          musicInfo: normalizeLxMusicInfo(
+            request.musicInfo,
+            source,
+            quality,
+            lookupCandidate(source, request.musicInfo),
+          ),
         },
       }),
     );
@@ -761,12 +826,17 @@ export const buildLxShim = (deps: LxShimDeps): LxShim => {
       limit?: number;
     };
     const limit = request.limit ?? 20;
+    const keyword = request.keyword ?? "";
+    const source = request.source ?? "";
+    // 脚本里的搜索分支一律按 action === 'search' 判断，宿主动作名是 musicSearch，必须换回来
     const raw = await Promise.resolve(
       requestHandler({
-        source: request.source ?? "",
-        action: "musicSearch",
+        source,
+        action: "search",
         info: {
-          keyword: request.keyword ?? "",
+          keyword,
+          // 少量脚本读 info.text 而不是 info.keyword，两个都带上
+          text: keyword,
           page: request.page ?? 1,
           pagesize: limit,
           limit,
@@ -781,6 +851,8 @@ export const buildLxShim = (deps: LxShimDeps): LxShim => {
     }
     const { entries, total } = pickSearchEntries(raw);
     const list = entries.map(toSearchCandidate).filter((item) => item !== null);
+    // 搜索结果是取址时最全的一份标识，先存起来供 musicUrl 补齐
+    for (const candidate of list) rememberCandidate(source, candidate);
     if (list.length === 0) return { list: [], total: total ?? 0, hasMore: false };
     return {
       list,

@@ -1,15 +1,17 @@
 /** 平台类型 */
-export type Platform = "netease" | "qqmusic" | "kugou";
+export type Platform = "netease" | "qqmusic" | "kugou" | "kuwo" | "migu";
 
 /** 平台简写 */
 export const PLATFORM_SHORT_NAME: Record<Platform, string> = {
-  netease: "NCM",
+  netease: "WY",
   qqmusic: "QM",
   kugou: "KG",
+  kuwo: "KW",
+  migu: "MG",
 };
 
 /** 全部平台 */
-export const ALL_PLATFORMS: Platform[] = ["netease", "qqmusic", "kugou"];
+export const ALL_PLATFORMS: Platform[] = ["netease", "qqmusic", "kugou", "kuwo", "migu"];
 
 const PLATFORM_SET = new Set<string>(ALL_PLATFORMS);
 

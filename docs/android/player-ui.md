@@ -50,9 +50,9 @@ Android 版沿用桌面渲染层，桌面全屏播放页在手机上会把封面
 
 - 进度行（`data-mobile-progress`）：`useTimeFormat` 的两个时间（点击切换显示格式）+ `SSlider`（`step=100`，拖放结束经 `snapToNearestLyric` 后 `seek`），加 `data-pager-ignore` 让手势不触发翻页；时间宽度、字号、拇指与视觉与三行改造前完全一致
 - 控制行（`data-mobile-controls`，`min-h-16` = 64px）：`grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center`。左格播放顺序按钮 44px（`cyclePlayMode()` 单键三态，图标随 `repeatMode` / `shuffleMode` 变化，FM 与心动模式下改为对应动作，`justify-self-start`）；中格 `PlayerControls large`（上一首 48 / 播放 56 / 下一首 48，`gap-3`，图标按按钮尺寸一半自动放大，`justify-self-center`）；右格播放列表按钮 44px（开关 `status.fullQueueOpen`，抽屉由 `MobileLayout` 渲染，`justify-self-end`）
-- 功能行（`data-mobile-actions`，`min-h-12` = 48px，`justify-evenly`）：评论（`status.showComments(track)`）、收藏（`useFavorite`，不可收藏时隐藏）、桌面歌词（`window.api.window.toggleDesktopLyric()`）与 `Toolbar cover compact` 的「更多」，尺寸沿用 38px
+- 功能行（`data-mobile-actions`，`min-h-12` = 48px，`justify-between` + `flex-wrap` + `gap-x-2`）：评论（`status.showComments(track)`）、收藏（`useFavorite`，不可收藏时隐藏）、下载（`settings.system.download.enabled` 时出现）、桌面歌词（`window.api.window.toggleDesktopLyric()`）与 `Toolbar cover compact spread` 的「更多」/ FM，尺寸统一 40px（≥40dp 触控目标）；`Toolbar` 传 `spread` 后根元素 `display:contents`，它内部的两个按钮同样是功能行的直接 flex 子项，因此「相邻间距永远相同」由 `space-between` 均分剩余空间保证，而不是写死的 `gap`；首个按钮贴左边缘、末个贴右边缘，位置不随数量变化移动；`gap-x-2` 只是间距下限（多出的空间仍交给 `space-between` 均分），`flex-wrap` 只在入口多到一行放不下时换行，避免把首尾挤出边缘
 - 两侧 `1fr` 等宽、中间 `auto`，且 `PlayerControls` 内部 prev / play / next 左右对称（48 + 56 + 48，两侧内距与间距相同），因此**播放键中心恒等于控制行中心，也就是屏幕水平中心**，与两侧按钮内容多少无关
-- `Toolbar` 的 `compact` 模式隐藏音质胶囊与音量气泡，并新增可选 `size`（显式像素）、`showQueue`、`extraItems`：功能行传 `size=38`、`showQueue=false`（队列按钮挪到控制行），`extraItems` 追加「播放设置 / 歌词设置」，顶栏因此不再需要三点按钮，同页只有一个「更多」入口
+- `Toolbar` 的 `compact` 模式隐藏音质胶囊与音量气泡，并新增可选 `size`（显式像素）、`showQueue`、`extraItems`、`spread`：功能行传 `size=40`、`showQueue=false`（队列按钮挪到控制行）、`spread`（根元素 `display:contents`，按钮并入功能行的均分），`extraItems` 追加「播放设置 / 歌词设置」，顶栏因此不再需要三点按钮，同页只有一个「更多」入口
 - 音效、倍速、AB 循环、自动关闭仍从「更多」进入
 - 窄屏按钮统一 `white-space: nowrap`（`mobile.css`），空间不足时截断而不是换行撑破按钮高度
 
@@ -64,14 +64,15 @@ Android 版沿用桌面渲染层，桌面全屏播放页在手机上会把封面
 | 393×640（矮竖屏） | 封面收紧到 256，预览仍 136：总计 ≈ 704，超出部分被 Pager 的 `overflow-hidden` 裁掉（封面下缘先被裁），三行控制条尺寸不变         |
 | 640×360（横屏）   | `max-height: 600px` 走左右分栏，右列 曲目 44 + 预览 136 + 底部三行 188 ≈ 368，左列封面 165.6                                     |
 
-功能行宽度：393dp 下可用宽 393 - 40（`px-5`）= 353，最多 5 个 38px 按钮（评论 + 收藏 + 桌面歌词 + FM + 更多）合计 190，`Toolbar` 内部 `gap-0.5` 再加 2；行内没有固定 `gap`，剩余空间由 `justify-evenly` 均分，**360dp（可用 320）与 393dp 都不会溢出、不换行**。
+功能行宽度：可用宽 = 屏宽 - 40（`px-5`），320dp 下为 280、360dp 下为 320、393dp 下为 353。功能行最宽组合是 6 个 40px 按钮（评论 / 收藏 / 下载 / 桌面歌词 / FM / 更多，`Toolbar` 的 `spread` 让后两个也并入本行）：合计 240，5 个间距由 `space-between` 均分——320dp 下剩 40 → 每个 8（正好是 `gap-x-2` 的下限），360dp 下剩 80 → 16，393dp 下剩 113 → 22.6；无 FM 时 5 个按钮合计 200，320dp 下每个 20、360dp 下 30；最窄组合（关下载、无 FM）4 个按钮合计 160，320dp 下每个 40。**320dp / 360dp / 393dp 都不会溢出**；只有入口继续增加（一行放不下）时 `flex-wrap` 才把末尾入口折到第二行，而不是让首尾离开边缘或让按钮互相重叠。
 
 ## 验证
 
 ```bash
 corepack pnpm typecheck:web
-corepack pnpm exec prettier --check "src/components/player/**/*.vue" "docs/android/player-ui.md"
-corepack pnpm exec eslint "src/components/player/**/*.vue"
+corepack pnpm exec prettier --check "src/components/player/**/*.vue" "src/utils/lyric/**/*.ts" "docs/android/player-ui.md"
+corepack pnpm exec eslint "src/components/player/**/*.vue" "src/utils/lyric/**/*.ts"
+corepack pnpm exec vitest run src/utils/lyric
 ```
 
 真机检查清单：封面↔歌词页双向滑动；顶部下滑仍能收起全屏页；歌词页纵向滚动不触发翻页；进度条拖动不翻页；队列抽屉与更多菜单可打开；`env(safe-area-inset-*)` 生效后底部不贴边。

@@ -1,6 +1,11 @@
 import type { Track } from "@shared/types/player";
 import type { DownloadRequest, DownloadTagOptions, DownloadTask } from "@shared/types/download";
-import { QUALITY_LABELS, type QualityLevel } from "@/utils/quality";
+import {
+  DOWNLOAD_QUALITY_LEVELS,
+  QUALITY_LABELS,
+  resolveDownloadQuality,
+  type QualityLevel,
+} from "@/utils/quality";
 import { useSettingsStore } from "@/stores/settings";
 import { toast } from "@/composables/useToast";
 
@@ -11,9 +16,6 @@ interface EnqueueOptions {
   /** 复用已有任务 id（重试） */
   taskId?: string;
 }
-
-/** 可下载音质档位（展示顺序） */
-const DOWNLOAD_QUALITY_LEVELS: QualityLevel[] = ["hi-res", "lossless", "hq", "sq", "lq"];
 
 /**
  * 构建下载音质菜单项
@@ -41,7 +43,8 @@ export const useDownload = () => {
   const prepareRequest = (track: Track, opts: EnqueueOptions): DownloadRequest | null => {
     if (track.source === "local") return null;
     const download = useSettingsStore().system.download;
-    const level = opts.quality ?? download.quality;
+    // 设置可能是「跟随默认」的空值，入队前必须解析成具体档位
+    const level = opts.quality ?? resolveDownloadQuality(download.quality);
     const tagOptions: DownloadTagOptions = {
       embedCover: download.embedCover,
       embedMeta: download.embedMeta,

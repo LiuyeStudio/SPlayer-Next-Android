@@ -2,7 +2,9 @@ import type { Component, Ref } from "vue";
 import type { HotkeyActionId } from "@shared/types/hotkey";
 import { HOTKEY_ACTIONS } from "@shared/defaults/hotkeys";
 import { SIDEBAR_NAV_META, isNavFeatureOff } from "@/utils/sidebarNav";
+import { isLoginGatedPath } from "@/router/loginGate";
 import { useSettingsStore } from "@/stores/settings";
+import { useUserStore } from "@/stores/user";
 import { useSettingsDialog } from "@/settings/useSettingsDialog";
 import { dispatch } from "@/core/hotkey/registry";
 import { useHotkeyStore } from "@/stores/hotkey";
@@ -60,6 +62,7 @@ export const useSearchCommands = (
   const settingsDialog = useSettingsDialog();
   const hotkey = useHotkeyStore();
   const settings = useSettingsStore();
+  const user = useUserStore();
 
   /**
    * 动作当前的应用内快捷键
@@ -111,6 +114,8 @@ export const useSearchCommands = (
       : [];
     const pageItems = Object.values(SIDEBAR_NAV_META)
       .filter((entry) => !isNavFeatureOff(entry, settings.system))
+      // 与侧栏一致：未登录时不提供只服务登录态的页面跳转
+      .filter((entry) => user.isLoggedIn || !isLoginGatedPath(router, entry.key))
       .map((entry) => ({ entry, label: t(entry.labelKey) }))
       .filter(({ entry, label }) => `${label} ${entry.key}`.toLowerCase().includes(word))
       .map<SearchCommandItem>(({ entry, label }) => ({

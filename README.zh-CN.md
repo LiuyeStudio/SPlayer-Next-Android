@@ -1,17 +1,14 @@
 <div align="center">
 
-<img alt="SPlayer-Next logo" width="120" height="120" src="public/icons/favicon.png" />
+<img alt="SPlayer-Next" width="120" height="120" src="public/icons/favicon.png" />
 
-<h2>SPlayer-Next</h2>
+<h2>SPlayer-Next 安卓版</h2>
 
-<p>🎵 跨平台桌面音乐播放器，支持丰富的歌词展现形式与广泛的音频格式</p>
+<p>一个以歌词为核心的安卓音乐播放器</p>
 
-<p>「<a href="https://github.com/SPlayer-Dev/SPlayer">SPlayer</a>」的继任版本</p>
-
-[![Stars](https://img.shields.io/github/stars/SPlayer-Dev/SPlayer-Next?style=flat)](https://github.com/SPlayer-Dev/SPlayer-Next/stargazers)
-[![Release](https://img.shields.io/github/v/release/SPlayer-Dev/SPlayer-Next)](https://github.com/SPlayer-Dev/SPlayer-Next/releases)
-[![License](https://img.shields.io/github/license/SPlayer-Dev/SPlayer-Next)](https://github.com/SPlayer-Dev/SPlayer-Next/blob/main/LICENSE)
-[![Issues](https://img.shields.io/github/issues/SPlayer-Dev/SPlayer-Next)](https://github.com/SPlayer-Dev/SPlayer-Next/issues)
+[![Release](https://img.shields.io/github/v/release/LiuyeStudio/SPlayer-Next-Android)](https://github.com/LiuyeStudio/SPlayer-Next-Android/releases)
+[![License](https://img.shields.io/github/license/LiuyeStudio/SPlayer-Next-Android)](https://github.com/LiuyeStudio/SPlayer-Next-Android/blob/main/LICENSE)
+[![Stars](https://img.shields.io/github/stars/LiuyeStudio/SPlayer-Next-Android)](https://github.com/LiuyeStudio/SPlayer-Next-Android/stargazers)
 
 [English](./README.md) | **简体中文**
 
@@ -19,88 +16,128 @@
 
 ---
 
-## 功能特性
+## 功能
 
-- 🎵 **广泛的格式支持** —— MP3、FLAC、WAV、AAC、OGG、APE 等，基于 FFmpeg 解码
-- 📝 **丰富的歌词** —— LRC / QRC / YRC / TTML，逐字高亮与翻译，支持桌面、灵动岛、任务栏歌词窗口
-- 🌐 **流媒体服务** —— Subsonic / Navidrome / Jellyfin / Emby（多服务器、自动连接）
-- 🖥️ **跨平台** —— Windows / macOS / Linux
-- 🎚️ **音乐频谱** —— 实时 FFT 可视化
-- 🏷️ **元信息编辑** —— 编辑本地曲目标签与封面
-- ⬇️ **下载** —— 内置下载管理器
-- 🎧 **系统媒体集成** —— Windows SMTC / Linux MPRIS / macOS Now Playing + Discord RPC
-- ⚡ **高性能音频引擎** —— FFmpeg + Rust
-- 🎨 **自适应主题** —— 基于封面取色，Light / Dark / Auto
-- 📈 **Last.fm Scrobble**
+### 播放
 
-## 开发
+- 基于 Media3 / ExoPlayer，注册真实 `MediaSession`：锁屏、通知栏、蓝牙耳机、车机上的播放控制都能用
+- 前台服务保活：切后台、WebView 被系统回收后播放不中断，回到应用自动接管仍在运行的播放会话
+- 通知栏媒体控制、队列感知的上一首/下一首、可配置的切歌行为
+- 倍速/音调、睡眠定时、播放模式（列表/单曲/随机）、播放历史
 
-### 环境要求
+### 歌词
 
-- **Node.js** >= 22
-- **pnpm** >= 10
-- **Rust 工具链**（构建原生模块所需，见下）
+- 支持 LRC、增强 LRC、QRC、YRC、TTML，逐字高亮与翻译
+- 本地同名 `.lrc`、内嵌歌词、在线歌词，支持单曲偏移
+- **桌面歌词浮窗**：可拖动、可锁定、悬浮在其他应用之上；横排/竖排、字号/颜色/描边可调，长句按演唱进度自动滚动，切句动画平滑
+- 通知栏歌词（歌词作标题模式）
 
-### 原生模块
+### 音乐库
 
-核心性能特性由 Rust 编写的原生模块提供：
+- MediaStore 扫描与增量更新，文件夹、专辑、艺术家视图
+- 本地歌单存入 SQLite，收藏、播放次数统计
+- 封面取自标签，按显示尺寸缓存缩略图
 
-| 模块            | 说明                                               |
-| --------------- | -------------------------------------------------- |
-| `audio-engine`  | 高性能音频解码（FFmpeg）、播放、FFT 频谱、封面提取 |
-| `media-ctrl`    | 系统媒体控制 + Discord Rich Presence               |
-| `taskbar-lyric` | Windows 任务栏歌词原生渲染                         |
+### 流媒体
 
-`pnpm dev` 与 `pnpm build` 会自动编译原生模块。若只做 UI 开发想跳过，可设置 `SKIP_NATIVE_BUILD=true`。
+- Subsonic 系（Navidrome / OpenSubsonic / Airsonic / Gonic / LMS）、Jellyfin、Emby
+- 服务端搜索、歌单、收藏、回传播放状态；凭据经 Android Keystore 加密存储
+- 索引同步进 SQLite，按快照原子切换，同步失败不会清空已有索引
 
-### 快速开始
+### 在线音乐
+
+- 网易云音乐、QQ 音乐、酷狗、酷我、咪咕，经插件平台层接入
+- 扫码/手机号/导入 Cookie 登录，搜索、专辑/艺术家/歌单浏览、每日推荐
+- 安卓端各平台能力有差异，见 [docs/android/platforms.md](docs/android/platforms.md)
+
+### 听歌识曲
+
+- 采集系统播放的声音（Android 10+）或内置麦克风，取一段音频做在线指纹匹配
+- 识别结果可直接在应用内播放或搜索
+
+### 其他
+
+- 声明式设置架构，Material 3 配色的浅色/深色主题
+- 在线音源与脚本插件机制
+- 更新检查、外链跳转、可选音质的下载
+
+## 系统要求
+
+- Android 8.0（API 26）及以上
+- 听歌识曲的「桌面音频」需要 Android 10（API 29）及以上
+- Android 13 及以上需要授予通知权限才能显示媒体控制
+- 国产 ROM 建议把本应用加入电池优化白名单，否则激进的后台清理仍可能中断播放
+
+## 安装
+
+从 [Releases](https://github.com/LiuyeStudio/SPlayer-Next-Android/releases) 下载最新 APK 安装。APK 使用项目发布密钥签名，侧载需要允许「安装未知来源应用」。
+
+## 从源码构建
+
+需要 Node.js 20+、pnpm、JDK 21、Android SDK（platform 37 + build-tools）、Gradle 9。
 
 ```bash
-# 1. 安装依赖
 pnpm install
 
-# 2. 启动开发（先以 debug 构建原生模块，再启动 Electron）
-pnpm dev
+# 前端产物 + Capacitor 同步
+pnpm android:build        # vite build --config vite.config.android.ts
+pnpm android:sync         # 构建并 cap sync android
+
+# 调试包
+cd android && ./gradlew :app:assembleDebug
+
+# 发布包（需要 android/keystore.properties）
+cd android && ./gradlew :app:assembleRelease
 ```
 
-### 构建
+`android/keystore.properties`（不入库）需要 `storeFile`、`storePassword`、`keyAlias`、`keyPassword` 四项，参考 `android/keystore.properties.example`。
+
+常用检查：
 
 ```bash
-pnpm build         # 完整构建：清理 → 原生模块 → 类型检查 → electron-vite
-
-pnpm build:win     # 打包 Windows
-pnpm build:mac     # 打包 macOS
-pnpm build:linux   # 打包 Linux（AppImage / deb / rpm / tar.gz / pacman）
+pnpm typecheck            # tsc + vue-tsc
+pnpm lint                 # eslint
+pnpm test                 # node 测试 + vitest
 ```
 
-> 默认仅构建当前架构，暂不支持交叉编译。
+## 目录结构
 
-### 其他脚本
-
-```bash
-pnpm typecheck        # tsc + vue-tsc（node + web 双目标）
-pnpm lint             # ESLint
-pnpm format           # Prettier
-pnpm build:native     # 仅构建 Rust 原生模块（加 `--dev` 为 debug 构建）
+```
+src/                     Vue 3 渲染层（页面、组件、store、服务）
+  platform/android/      安卓平台适配层，实现桌面版同名接口
+android/app/src/main/    Kotlin 侧：Capacitor 插件、ExoPlayer 播放会话、
+                         歌词浮窗、MediaStore 音乐库、流媒体传输
+shared/                  跨进程类型、默认值、契约
+docs/android/            架构、播放、音乐库、流媒体、播放页设计说明
+tools/probe/             本地真机排查脚本（不属于应用本体）
 ```
 
-## 致谢
+渲染层是纯 Vue 3 应用；播放、音乐库、流媒体传输、歌词浮窗、识曲采集这些平台相关能力，
+统一通过 `src/platform/android/` 适配层与 Capacitor 插件注入，共享服务保持平台无关。
 
-特别感谢以下让 SPlayer-Next 成为可能的开源项目：
+## 文档
 
-- [applemusic-like-lyrics](https://github.com/Steve-xmh/applemusic-like-lyrics) —— 类 Apple Music 歌词显示组件库
-- [NeteaseCloudMusicApiEnhanced](https://github.com/neteasecloudmusicapienhanced/api-enhanced) —— 网易云音乐 API 备份 + 增强
+安卓相关的设计说明在 [docs/android](docs/android)，建议从
+[architecture.md](docs/android/architecture.md) 开始，再看
+[playback.md](docs/android/playback.md)、[library.md](docs/android/library.md)、
+[streaming.md](docs/android/streaming.md)、[player-ui.md](docs/android/player-ui.md)。
 
-## 开源许可
+## 参与开发
 
-本项目基于 [GNU Affero General Public License v3.0 (AGPL-3.0)](https://www.gnu.org/licenses/agpl-3.0.html) 许可开源。
+- 注释与提交信息遵循仓库约定（Conventional Commits + 中文摘要，如 `fix: 修复后台切歌后歌词不刷新`）
+- 提交前跑 `pnpm typecheck`、`pnpm lint`、`pnpm test` 与 Prettier
+- 新增原生能力：在 `android/app/src/main/java/com/splayer/next/plugins/` 下加 Capacitor 插件，
+  并在 `src/platform/android/` 补对应适配器
 
-- **修改与分发：** 任何修改或分发都必须同样基于 **AGPL-3.0**，并一并提供完整源代码。
-- **派生作品：** 必须同样采用 **AGPL-3.0**，并在适当位置保留本项目的许可与版权信息。
-- **署名：** 必须保留原作者及版权信息。可为二次开发添加你自己的署名，但不得移除或篡改原始信息。
-- **商业用途：** 如用于售卖或其他盈利用途，必须提供源代码及原项目链接。由于本项目涉及第三方服务，商业使用可能存在法律风险。
-- **免责：** 本软件按「现状」提供，不附带任何形式的担保，详见 AGPL-3.0。
+## 鸣谢
 
-## 免责声明
+感谢最初的 [SPlayer](https://github.com/SPlayer-Dev/SPlayer) 与
+[SPlayer-Next](https://github.com/SPlayer-Dev/SPlayer-Next) 项目——本应用的设计、界面思路与
+歌词引擎都源于它们。
 
-本项目仅供个人学习与研究使用，禁止用于商业及非法用途。部分功能依赖第三方 API，使用者须自行确保其使用符合相关法律法规及服务协议。对于因使用本项目而产生的任何直接或间接后果，作者不承担任何责任。
+本应用按自己的节奏演进：会加入安卓特有的能力，行为也可能与上游不同。上游的新功能与修复
+**不会**自动合并过来，上游发了什么，这个应用不一定会有。
+
+## 许可
+
+见 [LICENSE](LICENSE)。

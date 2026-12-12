@@ -84,6 +84,9 @@ vi.mock("@/stores/queue", () => ({
     },
   },
   updateQueueTracks: vi.fn(),
+  setQueue: vi.fn((items) => {
+    mocks.queue.value = items;
+  }),
 }));
 vi.mock("@/services/audioSource", () => ({ resolveTrackSource: mocks.resolve }));
 vi.mock("@/services/nextTrackPreloader", () => ({

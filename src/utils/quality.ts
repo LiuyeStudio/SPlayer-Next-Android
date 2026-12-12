@@ -22,6 +22,34 @@ export const QUALITY_LABELS: Record<QualityLevel, string> = {
   lq: "LQ",
 };
 
+/** 可下载音质档位（由强到弱） */
+export const DOWNLOAD_QUALITY_LEVELS: readonly QualityLevel[] = [
+  "hi-res",
+  "lossless",
+  "hq",
+  "sq",
+  "lq",
+];
+
+/**
+ * 判断给定值是否为具体音质档位
+ * @param value - 待判断的值
+ * @returns 是否为 hi-res / lossless / hq / sq / lq 之一
+ */
+export const isQualityLevel = (value: unknown): value is QualityLevel =>
+  typeof value === "string" && (DOWNLOAD_QUALITY_LEVELS as readonly string[]).includes(value);
+
+/** 设置里未指定具体音质时的兜底档位 */
+export const FALLBACK_DOWNLOAD_QUALITY: QualityLevel = "lossless";
+
+/**
+ * 把设置里的下载音质解析成可下发的具体档位
+ * @param quality - 设置里的下载音质
+ * @returns 具体档位；空值与未知值回落到兜底档位
+ */
+export const resolveDownloadQuality = (quality: string | null | undefined): QualityLevel =>
+  isQualityLevel(quality) ? quality : FALLBACK_DOWNLOAD_QUALITY;
+
 /** 等级完整文案 */
 const QUALITY_FULL_LABELS: Record<QualityLevel, string> = {
   "hi-res": "Hi-Res",

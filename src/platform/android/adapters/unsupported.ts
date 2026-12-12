@@ -1,9 +1,9 @@
 import type { DynamicIslandApi, TaskbarLyricApi, WindowApi } from "@shared/types/window";
 import type { PluginsApi } from "@shared/types/plugin";
-import type { CloudUploadApi } from "@shared/types/cloudUpload";
 import type { ExternalApiStatus, McpStatus } from "@shared/types/settings";
 import type { AppApi } from "../types";
 import { renderBootFailure } from "../boot-failure";
+import { setImmersive } from "../plugins/window";
 import {
   closeDesktopLyric,
   isDesktopLyricOpen,
@@ -15,13 +15,16 @@ import { stubApi } from "./stub";
 /** 监听关闭状态，用于外部 API 与 MCP 的初始查询 */
 const offlineStatus = { listening: false, port: null, error: null };
 
-/** 窗口分组：Android 无独立窗口，启动握手直接放行，桌面歌词改为原生浮窗 */
+/**
+ * 窗口分组：Android 无独立窗口，启动握手直接放行
+ * 播放页展开状态顺便驱动原生系统栏，进入全屏播放隐藏状态栏与导航栏，退出时恢复
+ */
 export const createWindowApi = (): WindowApi =>
   stubApi<WindowApi>("window", {
     ready: () => Promise.resolve(),
     startupComplete: () => Promise.resolve(),
     startupFailed: (message: string) => renderBootFailure(message),
-    setPlayerExpanded: () => undefined,
+    setPlayerExpanded: (expanded: boolean) => setImmersive(expanded),
     minimize: () => undefined,
     toggleMaximize: () => undefined,
     toggleFullscreen: () => undefined,
@@ -47,9 +50,6 @@ export const createDynamicIslandApi = (): DynamicIslandApi =>
 
 /** 插件分组，Android 阶段二接入 QuickJS */
 export const createPluginsApi = (): PluginsApi => stubApi<PluginsApi>("plugins");
-
-/** 云上传分组 */
-export const createCloudApi = (): CloudUploadApi => stubApi<CloudUploadApi>("cloud");
 
 /** 外部 API 分组：Android 不监听局域网端口 */
 export const createExternalApiGroup = (): AppApi["externalApi"] =>

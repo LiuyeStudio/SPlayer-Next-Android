@@ -8,6 +8,7 @@ import { useLibraryStore } from "@/stores/library";
 import { usePlaylistStore } from "@/stores/playlist";
 import { toast } from "@/composables/useToast";
 import SongList from "@/components/list/SongList.vue";
+import { useBatchToggle } from "@/composables/useBatchToggle";
 import * as player from "@/core/player";
 import IconLucideFolder from "~icons/lucide/folder";
 import IconLucideFolderOpen from "~icons/lucide/folder-open";
@@ -38,13 +39,14 @@ const moreMenuItems = computed<DropdownMenuItem[]>(() => [
     label: t("collection.create", { type: t("collection.playlist") }),
     icon: IconLucideListPlus,
   },
-  { key: "batchManage", label: t("songList.batch.manage"), icon: IconLucideListChecks },
 ]);
+
+/** 顶栏批量管理按钮：进入 / 退出多选 */
+const { batchActive, toggleBatch } = useBatchToggle(songListRef);
 
 /** 处理更多操作 */
 const handleMore = (key: string): void => {
   if (key === "createPlaylist") createOpen.value = true;
-  else if (key === "batchManage") songListRef.value?.enterBatch();
 };
 
 // 默认展开/选中只在首次拿到非空树时执行一次，之后用户的折叠/选择不再被覆盖
@@ -191,6 +193,24 @@ onMounted(async () => {
                 <template #icon><IconLucidePlay /></template>
                 <span class="lt-compact:sr-only">{{ t("common.playAll") }}</span>
               </SButton>
+              <SButton
+                data-batch-toggle
+                variant="secondary"
+                circle
+                size="small"
+                :type="batchActive ? 'primary' : 'default'"
+                :aria-pressed="batchActive"
+                :disabled="selectedTracks.length === 0"
+                :title="
+                  batchActive ? t('songList.batch.exitSelection') : t('songList.batch.manage')
+                "
+                :aria-label="
+                  batchActive ? t('songList.batch.exitSelection') : t('songList.batch.manage')
+                "
+                @click="toggleBatch"
+              >
+                <template #icon><IconLucideListChecks /></template>
+              </SButton>
               <SDropdownMenu :items="moreMenuItems" align="start" @select="handleMore">
                 <template #trigger>
                   <SButton
@@ -211,7 +231,9 @@ onMounted(async () => {
                   {{ selectedFolder.path }}
                 </div>
               </div>
-              <span class="shrink-0 flex items-center gap-1 text-xs text-on-surface-variant/60">
+              <span
+                class="shrink-0 flex items-center gap-1 text-xs text-on-surface-variant/60 lt-compact:hidden"
+              >
                 <IconLucideMusic class="size-3.5" />
                 {{ t("common.totalSongs", { count: selectedTracks.length }) }}
               </span>

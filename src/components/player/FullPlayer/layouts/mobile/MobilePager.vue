@@ -23,6 +23,8 @@ const FLIP_VELOCITY = 0.35;
 const AXIS_RATIO = 1.2;
 /** 判定轴向所需的最小位移（px），用于过滤手抖与点击 */
 const AXIS_MIN_DISTANCE = 8;
+/** 连续满足横向主导的移动次数，达到后才接管手势，避免起手抖动把竖向拖动误判成翻页 */
+const AXIS_CONFIRM_MOVES = 2;
 /** 首尾页继续外拖时的位移阻尼 */
 const EDGE_RESISTANCE = 0.32;
 /** 归位动画，260ms 与约定的翻页缓动一致 */
@@ -36,6 +38,8 @@ const dragPx = ref(0);
 let pending = false;
 let locked = false;
 let rejected = false;
+/** 本次手势累计满足横向主导的移动次数 */
+let horizontalMoves = 0;
 let pointerId = -1;
 let startX = 0;
 let startY = 0;
@@ -79,6 +83,7 @@ const onPointerDown = (event: PointerEvent): void => {
   pending = true;
   locked = false;
   rejected = false;
+  horizontalMoves = 0;
   swiped = false;
   dragging.value = false;
   dragPx.value = 0;
@@ -89,7 +94,10 @@ const onPointerDown = (event: PointerEvent): void => {
 };
 
 /**
- * 只在轴向锁定为横向后接管手势，竖向移动完整留给下滑收起与歌词滚动
+ * 只在横向意图连续成立后接管手势，竖向移动完整留给下滑收起与歌词滚动
+ *
+ * 单个移动事件就锁定会把「起手先横向抖一下、随后纵向拖动」的歌词手势误判成翻页，
+ * 歌词一边滚动一边整页左右偏移；因此要求连续两次横向主导才锁定，未锁定前不移动轨道
  * @param event - pointermove 事件
  */
 const onPointerMove = (event: PointerEvent): void => {
@@ -97,16 +105,18 @@ const onPointerMove = (event: PointerEvent): void => {
   const dx = event.clientX - startX;
   const dy = event.clientY - startY;
   if (!locked && !rejected) {
-    if (Math.abs(dx) > Math.abs(dy) * AXIS_RATIO && Math.abs(dx) > AXIS_MIN_DISTANCE) {
-      locked = true;
-      dragging.value = true;
-      rootRef.value?.setPointerCapture(event.pointerId);
-    } else if (Math.abs(dy) > AXIS_MIN_DISTANCE) {
-      rejected = true;
-      return;
-    } else {
+    const horizontalIntent =
+      Math.abs(dx) > Math.abs(dy) * AXIS_RATIO && Math.abs(dx) > AXIS_MIN_DISTANCE;
+    if (!horizontalIntent) {
+      horizontalMoves = 0;
+      if (Math.abs(dy) > AXIS_MIN_DISTANCE) rejected = true;
       return;
     }
+    horizontalMoves += 1;
+    if (horizontalMoves < AXIS_CONFIRM_MOVES) return;
+    locked = true;
+    dragging.value = true;
+    rootRef.value?.setPointerCapture(event.pointerId);
   }
   event.preventDefault();
   dragPx.value = resist(dx);
@@ -124,9 +134,11 @@ const settle = (event: PointerEvent, cancelled: boolean): void => {
   const width = rootRef.value?.clientWidth ?? window.innerWidth;
   const passed = Math.abs(dx) > width * FLIP_RATIO || Math.abs(dx / elapsed) > FLIP_VELOCITY;
   const step = dx > 0 ? -1 : 1;
-  const next = locked && !cancelled && passed ? props.index + step : props.index;
+  // 快速轻扫可能只报一个移动事件，未及锁定就抬手，此时按横向意图确认过的手势结算
+  const tookOver = locked || horizontalMoves > 0;
+  const next = tookOver && !cancelled && passed ? props.index + step : props.index;
   const target = Math.min(Math.max(next, 0), PAGE_COUNT - 1);
-  swiped = locked && !cancelled && Math.abs(dx) > AXIS_MIN_DISTANCE;
+  swiped = tookOver && !cancelled && Math.abs(dx) > AXIS_MIN_DISTANCE;
   pending = false;
   locked = false;
   rejected = false;

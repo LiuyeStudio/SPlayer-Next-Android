@@ -6,6 +6,7 @@ import type {
   RepeatMode,
   ShuffleMode,
   Track,
+  TrackDetail,
 } from "@shared/types/player";
 import { AUTOMIX_LOOKAHEAD_MS, TRANSITION_LOOKAHEAD_MS } from "@shared/constants/playback";
 import type { TagEditRequest, TagWriteOutcome } from "@shared/types/tagEditor";
@@ -44,6 +45,7 @@ import { platform } from "@/platform/capabilities";
 import { installPlayStats, onTrackEnded } from "./stats";
 import { useFavorite } from "@/composables/useFavorite";
 import { extractColorFromUrl } from "@/utils/color";
+import { trackIdentity } from "@/utils/track/identity";
 import { handleError, isSkippableError, shouldExplainError } from "@/utils/errors";
 import { ErrorCode } from "@shared/types/errors";
 import { shouldSkipKeywordTrack } from "@/utils/preset/skipKeywords";
@@ -480,8 +482,8 @@ const loadTrack = async (
     });
     if (loaded.status === "cancelled") return;
     if (loaded.status === "loaded") {
-      consecutiveFailures = 0;
-      explainedError = undefined;
+      // 装载成功不等于真正发声：连续失败预算留到进度真正推进时再清零（见 confirmPlaybackProgress），
+      // 否则「装上了但一直不出声」的坏源会无限跳曲
       void useHistoryStore().record(track);
       if (loaded.source.cacheRequest) cacheScheduler.schedule(track.id, loaded.source.cacheRequest);
       scheduleNextTrackPreload();
@@ -1114,6 +1116,125 @@ export const nextTrack = async (autoPlay = true): Promise<void> => {
   await loadTrack(status.currentTrack, status.currentPlaybackContext, autoPlay);
 };
 
+/** 曲目路径是否指向本地文件，流媒体与在线地址都不带本地歌词 */
+const isLocalPath = (path: string | undefined): boolean =>
+  !!path && !/^(https?|streaming|data|blob):/i.test(path);
+
+/**
+ * 按曲目读取本地详情并重新拉一次歌词
+ *
+ * 只有本地曲目才有内嵌歌词与同名歌词文件，这些内容只能从 TrackDetail 里拿到
+ * @param track - 目标曲目
+ * @returns 详情真的读过为 true，读取期间已切歌为 false
+ */
+const reloadLyricWithDetail = async (track: Track): Promise<boolean> => {
+  const media = useMediaStore();
+  const detail: TrackDetail | null = (await window.api.player.readTrackDetail?.(track)) ?? null;
+  // 读取期间用户已经切歌，这批详情与歌词都不再对应当前曲目；
+  // 只比 id 不够：换服务器或换账号后同名歌曲的 id 可能完全相同
+  if (trackIdentity(media.track) !== trackIdentity(track)) return false;
+  if (detail) media.setTrack(track, detail);
+  await lyricLoader.loadForTrack(detail);
+  return true;
+};
+
+/**
+ * 重建后按曲目补齐详情与歌词
+ *
+ * TrackDetail（内嵌歌词、同名歌词文件）不跨会话保存，接管时只对齐了 Track；
+ * 这里按曲目重新读一次详情再拉歌词，否则界面与通知栏都会停在「暂无歌词」
+ * @param track - 接管后的当前曲目
+ * @param withDetail - 是否重新读取曲目详情；原生代跑切歌的高频路径传 false，先只走在线与预载缓存
+ */
+const reloadAdoptedLyric = async (track: Track, withDetail: boolean): Promise<void> => {
+  const media = useMediaStore();
+  const local = isLocalPath(track.path);
+  let attemptedLocalRead = false;
+  try {
+    if (local && withDetail) {
+      attemptedLocalRead = await reloadLyricWithDetail(track);
+      if (!attemptedLocalRead) return;
+    } else {
+      await lyricLoader.loadForTrack(null);
+      // 轻量路径没有详情，本地内嵌与同名歌词根本进不来，也只有在线一条来源；
+      // 后台接管本地曲目时在线一旦没命中就没机会补，界面与通知栏会一直停在「暂无歌词」，
+      // 所以歌词为空时才按需读一次详情，用与前台切歌相同的完整来源链再拉一次
+      if (
+        local &&
+        trackIdentity(media.track) === trackIdentity(track) &&
+        media.parsedLyric.length === 0 &&
+        (await reloadLyricWithDetail(track))
+      )
+        attemptedLocalRead = true;
+    }
+  } finally {
+    // 本地详情真读过、歌词却仍为空：原生还挂着渲染进程死亡前那行，清一次免得通知栏永远停在旧歌词
+    // 远程曲目在拿到在线歌词前不发空串，否则用户会看到歌词闪一下消失
+    if (
+      attemptedLocalRead &&
+      trackIdentity(media.track) === trackIdentity(track) &&
+      media.parsedLyric.length === 0
+    ) {
+      void window.api.player.setNotificationLyric?.({ line: "", next: "" });
+    }
+  }
+};
+
+/**
+ * 接管原生在曲尾自行前进的切歌
+ *
+ * 渲染层在后台会被系统挂起，曲尾由预置好的原生播放列表代跑一格
+ * 这里只把状态对齐到那一首，绝不再发起装载，否则会切断正在播放的新曲目
+ * 也可能让原生与渲染层各前进一格
+ * @param mediaId - 原生当前曲目标识
+ * @param repeat - 是否为单曲循环产生的重播
+ */
+export const adoptNativeAdvance = async (mediaId: string, repeat = false): Promise<void> => {
+  const status = useStatusStore();
+  if (repeat) {
+    onTrackEnded(true);
+    status.position = playback.setCurrentTime(0);
+    return;
+  }
+  const index = queue.findTrackIndex(mediaId);
+  // 原生播放的不在队列里（例如已被移除）：只重排预载，不猜测该跳哪一首
+  if (index < 0) {
+    // 原生跑到了队列里没有的曲目，上一首的歌词不能继续挂在通知栏标题上
+    useMediaStore().resetLyricState();
+    scheduleNextTrackPreload();
+    return;
+  }
+  const track = queue.queue.value[index];
+  if (!track) return;
+  const media = useMediaStore();
+  // 队列下标已对齐同一首（渲染层自己那次推进已完成装载）时不重复接管，
+  // 但 track 身份没跟上的情况必须继续接管，否则歌词会一直停在上一首
+  if (index === status.playIndex && trackIdentity(media.track) === trackIdentity(track)) {
+    scheduleNextTrackPreload();
+    return;
+  }
+  playRequested = true;
+  status.playIndex = index;
+  status.trackLoading = false;
+  status.state = "playing";
+  // 上一首的 seek 目标若还挂着，新曲的位置推送会被一律判成未到达，进度条就此冻住
+  seekTarget = null;
+  playback.setSeeking(false);
+  if (track.duration > 0) {
+    status.duration = track.duration;
+    playback.setDuration(track.duration);
+  }
+  status.position = playback.setCurrentTime(0, { force: true });
+  media.setTrack(track);
+  // 原生已换曲，渲染层手里的歌词还属于上一首；先清空再重拉，否则通知栏标题会停在旧歌词行
+  media.resetLyricState();
+  // 原生已经开始播新曲，这里不能重新装载，但歌词必须按新曲重拉：
+  // 切歌是高频路径，不重新提取元数据（会多开一次文件），只走在线与预载缓存
+  void reloadAdoptedLyric(track, false);
+  void useHistoryStore().record(track);
+  scheduleNextTrackPreload();
+};
+
 /** 当前曲目是否已提交原生交叉过渡 */
 export const isSmartTransitionActive = (): boolean => transitionInFlight;
 
@@ -1480,6 +1601,9 @@ export const playNow = async (item: Track, context?: PlaybackContext): Promise<v
   }
   // 退出 FM
   status.fmMode = false;
+  // 用户亲手点了某一首，连续失败预算从这里重新计算
+  consecutiveFailures = 0;
+  explainedError = undefined;
   status.playIndex = insertToQueue(item, undefined, context);
   await loadTrack(item, context);
 };
@@ -1645,6 +1769,22 @@ export const restoreLastTrack = async (): Promise<void> => {
   const lastTrack = status.currentTrack;
   if (!lastTrack) {
     status.state = "idle";
+    return;
+  }
+  // 界面重建（切后台被回收、渲染进程崩溃）后原生可能还在播，先接管再决定是否重新装载
+  const adopted = (await window.api.player.adoptNativeSession?.()) ?? null;
+  if (adopted) {
+    status.state = adopted.state;
+    status.position = playback.setCurrentTime(adopted.position, { force: true });
+    status.duration = adopted.duration;
+    status.trackLoading = false;
+    // 原生可能已推进到队列里的另一首，接管事件已把当前曲目换好，这里只补齐媒体信息
+    const current = status.currentTrack ?? lastTrack;
+    media.setTrack(current);
+    media.setPlaybackContext(status.currentPlaybackContext);
+    console.log("[player] 接管仍在运行的原生会话", current.id, adopted.state, adopted.position);
+    // 界面的 TrackDetail 与歌词随渲染进程一起丢了，这里补读一次详情再重新拉歌词
+    void reloadAdoptedLyric(current, true);
     return;
   }
   const token = invalidatePlaybackOperation();

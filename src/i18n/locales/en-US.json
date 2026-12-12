@@ -17,80 +17,152 @@
     "failed": "Update failed, please try again later",
     "installing": "Starting installer"
   },
-  "onboarding": {
-    "next": "Next",
-    "back": "Back",
-    "finish": "Finish",
-    "footer": "You can adjust anything skipped here anytime in Settings",
-    "welcome": {
-      "title": "Welcome to SPlayer-Next",
-      "subtitle": "A modern desktop music player — a few quick steps and you're ready",
-      "start": "Get Started",
-      "features": {
-        "local": {
-          "title": "Local Library",
-          "desc": "Scan folders, organize your library automatically"
+  "agreement": {
+    "meta": "Version 1.0 · Effective January 1, 2026",
+    "pageTitle": "Terms of Service and Privacy Policy",
+    "pageHint": "This page is for review only; the embedded text of the current app version prevails",
+    "tabs": {
+      "tos": "Terms of Service",
+      "privacy": "Privacy Policy"
+    },
+    "scrollHint": "Scroll to the end to enable the checkbox",
+    "agree": "I have read and agree to the Terms of Service and Privacy Policy",
+    "accept": "Agree and continue",
+    "tos": {
+      "title": "SPlayer-Next Terms of Service",
+      "blocks": [
+        {
+          "heading": "1. Scope and acceptance",
+          "body": [
+            "These terms form the agreement between you and SPlayer-Next (the “App”) regarding the installation and use of the App.",
+            "The App is a local music player running on mobile devices. It plays and organizes audio files stored on your device or otherwise accessible to you, and can optionally connect to third-party music platform accounts, third-party audio sources and plugins.",
+            "By using the App you confirm that you have read and accepted all of these terms. If you do not agree, stop using the App and uninstall it."
+          ]
         },
-        "quality": {
-          "title": "Lossless Audio",
-          "desc": "Native audio engine with broad lossless format support"
+        {
+          "heading": "2. Nature of the software and license",
+          "body": [
+            "The App is provided as client-side tool software. It does not operate a public cloud music service, does not run its own account system, and does not host or upload your audio files.",
+            "Subject to the license shipped with the repository, you may install and run the App on your own devices.",
+            "The App is provided “as is”. The developer makes no promise of fitness for a particular purpose, uninterrupted service, or error-free operation."
+          ]
         },
-        "streaming": {
-          "title": "Streaming Servers",
-          "desc": "Subsonic / Jellyfin / Emby and more"
+        {
+          "heading": "3. Your obligations",
+          "body": [
+            "You must ensure that audio files, artwork and lyrics you import come from lawful sources and that you hold the necessary rights to use them.",
+            "You must not use the App to infringe copyright, distribute unlawful content, or circumvent paid or geo-restricted access on third-party platforms.",
+            "Third-party audio sources and plugins are enabled at your own choice, and their consequences are yours to bear."
+          ]
         },
-        "lyrics": {
-          "title": "Rich Lyrics",
-          "desc": "AMLL word-by-word lyrics, plus desktop, Dynamic Island and taskbar lyrics"
+        {
+          "heading": "4. Third-party platforms and external services",
+          "body": [
+            "When you sign in to a third-party music platform (such as NetEase Cloud Music, QQ Music or Kugou Music), credentials are stored on your device only, and your device talks to that platform's servers directly.",
+            "Content licensing, service availability and billing of third-party platforms are their responsibility. Changes to their APIs may break related features, and the App is not liable for damages arising from such changes.",
+            "External links opened from the App lead to third-party pages whose content and data practices are outside the App's control."
+          ]
+        },
+        {
+          "heading": "5. Disclaimer and limitation of liability",
+          "body": [
+            "The App is not liable for data loss caused by device failure, system upgrades, storage corruption or accidental deletion. Back up your music files and library settings yourself.",
+            "To the maximum extent permitted by law, the App is not liable for indirect or lost-profit damages arising from use of, or inability to use, the App.",
+            "The App makes no warranty regarding the lawfulness of content obtained through third-party audio sources; you assess and bear that risk."
+          ]
+        },
+        {
+          "heading": "6. Changes and termination",
+          "body": [
+            "These terms may be updated with app releases. When the version changes, the App asks you to read and confirm them again.",
+            "You may stop using and uninstall the App at any time to terminate these terms. Uninstalling does not delete audio files already on your device."
+          ]
+        },
+        {
+          "heading": "7. Miscellaneous",
+          "body": [
+            "Matters not covered here are governed by the mandatory provisions of the law applicable to you.",
+            "If you have questions about these terms, contact the developer through the issue tracker of the app repository."
+          ]
         }
-      }
+      ]
     },
-    "agreement": {
-      "title": "User Agreement & Disclaimer",
-      "subtitle": "Please read and accept the agreement before continuing",
-      "scrollHint": "Scroll to the end before you can accept",
-      "agree": "I have read and agree to the User Agreement & Disclaimer",
-      "accept": "Agree & Continue"
-    },
-    "library": {
-      "title": "Local Music Library",
-      "subtitle": "Add folders to scan and SPlayer-Next will index them automatically. You can add more later."
-    },
-    "streaming": {
-      "title": "Streaming Servers",
-      "subtitle": "Connect to Subsonic-compatible services, Jellyfin or Emby for seamless access to your home music server.",
-      "hint": "After finishing setup, head to Settings → Media Sources → Streaming to add a server and test the connection.",
-      "servers": {
-        "subsonic": "Subsonic",
-        "navidrome": "Navidrome",
-        "jellyfin": "Jellyfin",
-        "emby": "Emby"
-      }
-    },
-    "preferences": {
-      "title": "Language & Theme",
-      "subtitle": "Pick your interface language and theme. You can fine-tune everything later in Settings.",
-      "languageLabel": "Interface Language",
-      "modeLabel": "Theme Mode",
-      "colorLabel": "Accent Color"
-    },
-    "hotkeys": {
-      "title": "Keyboard Shortcuts",
-      "subtitle": "SPlayer-Next ships with complete playback shortcuts you can use whenever you need them.",
-      "tips": {
-        "global": {
-          "title": "Global shortcuts",
-          "desc": "Control playback even when the window isn't focused — including media keys"
+    "privacy": {
+      "title": "SPlayer-Next Privacy Policy",
+      "blocks": [
+        {
+          "heading": "1. Scope",
+          "body": [
+            "This policy explains how the App handles information related to your device, your music library and third-party accounts while it runs.",
+            "The App has no cloud account system of its own. You do not need to register a developer account to use local playback."
+          ]
         },
-        "local": {
-          "title": "In-app shortcuts",
-          "desc": "Space to play/pause, arrow keys to skip, Ctrl+F to search, and more"
+        {
+          "heading": "2. Information processed only on your device",
+          "body": [
+            "Music library folders, track metadata, play history, favorites and playlists, lyric and artwork caches, and appearance/playback settings are stored locally on your device (app-private storage or app database).",
+            "This information is not uploaded to the developer's servers. Uninstalling the App or clearing app data in system settings deletes it."
+          ]
         },
-        "customize": {
-          "title": "Fully customizable",
-          "desc": "See and rebind every shortcut in Settings → Shortcuts"
+        {
+          "heading": "3. Device permissions and their purposes",
+          "body": [
+            "Notification permission (Android 13 and above): shows playback controls and the current track. If denied, playback still works but no media controls appear in the notification shade.",
+            "Audio read permission: used only to read the music folders you selected during onboarding or in settings, in order to build the local library index.",
+            "Foreground service and wake lock: keep playback and progress updates running while the App is in the background.",
+            "Overlay permission: used only while floating lyrics are enabled, to draw lyrics above other apps.",
+            "Internet and network state permission: used to request third-party audio sources, lyrics and artwork, and to check for app updates."
+          ]
+        },
+        {
+          "heading": "4. What network requests carry",
+          "body": [
+            "Requests to third-party platforms or audio sources carry track identifiers, credentials you are signed in with, and your device's network address (IP) as required by those services. The recipient is that third party.",
+            "Update checks request version information from the release channel and do not include your library contents."
+          ]
+        },
+        {
+          "heading": "5. Third-party account credentials",
+          "body": [
+            "After you sign in to a third-party music platform, the login cookie or token is stored only in app-private storage on your device and is used to call that platform on your behalf.",
+            "The App does not upload these credentials to the developer's servers. Signing out or clearing app data deletes them."
+          ]
+        },
+        {
+          "heading": "6. Third-party plugins and audio sources",
+          "body": [
+            "Plugin scripts you import yourself may access the network or read local data. Their behavior is decided by their authors, so enable only plugins from sources you trust."
+          ]
+        },
+        {
+          "heading": "7. Sharing and disclosure",
+          "body": [
+            "The App does not sell or share your library and playback data with third parties other than the developer.",
+            "Local data is disclosed only when required by law or clearly instructed by you."
+          ]
+        },
+        {
+          "heading": "8. Your controls",
+          "body": [
+            "In settings you can remove music library folders, sign out of third-party accounts, and turn off floating lyrics and notifications.",
+            "You can revoke granted permissions in system settings, or clear all app data in the system app manager.",
+            "These terms and this policy can be reviewed at any time under Settings → Others → Terms of Service and Privacy Policy."
+          ]
+        },
+        {
+          "heading": "9. Minors",
+          "body": [
+            "If you are under 18, read these terms and this policy with your guardian and use the App only with your guardian's consent."
+          ]
+        },
+        {
+          "heading": "10. Policy updates and contact",
+          "body": [
+            "This policy may be updated with app releases. Significant changes are announced in the App for confirmation.",
+            "For related questions, contact the developer through the issue tracker of the app repository."
+          ]
         }
-      }
+      ]
     }
   },
   "agreementUpdate": {
@@ -148,6 +220,9 @@
     "loading": "Loading comments...",
     "empty": "No comments yet",
     "noSource": "No comment source available",
+    "unsupported": "Comments are not supported on this platform",
+    "noMatch": "No matching NetEase song, comments unavailable",
+    "refresh": "Refresh comments",
     "location": "From {location}",
     "page": "Page {page} / {total}"
   },
@@ -256,16 +331,20 @@
   "recognition": {
     "title": "Music Recognition",
     "entry": "Recognize",
-    "description": "Identify the music currently playing",
     "start": "Start Recognition",
     "sourceLabel": "Audio source",
-    "hint": {
-      "system": "We will capture a short audio sample from your system to identify the music",
-      "microphone": "Move closer to the source and keep the room quiet for better results"
-    },
     "source": {
-      "system": "System Audio",
-      "microphone": "Microphone"
+      "system": "Desktop audio",
+      "microphone": "Microphone",
+      "systemAudio": "Desktop audio",
+      "builtinMic": "Built-in microphone",
+      "externalMic": "External microphone",
+      "micFallback": "Microphone {index}",
+      "current": "Current device",
+      "selected": "Selected",
+      "page": "Page {page}",
+      "prevPage": "Previous page",
+      "nextPage": "Next page"
     },
     "phase": {
       "capturing": "Listening…",
@@ -430,7 +509,9 @@
     "platformNames": {
       "netease": "NetEase Cloud Music",
       "qqmusic": "QQ Music",
-      "kugou": "Kugou Music"
+      "kugou": "Kugou Music",
+      "kuwo": "Kuwo Music",
+      "migu": "Migu Music"
     },
     "platformState": {
       "loading": "Source plugin is loading, this tab will recover shortly",
@@ -610,17 +691,17 @@
       "default": "Default",
       "asc": "Ascending",
       "desc": "Descending",
-      "byTitle": "Sort by Title",
-      "byArtist": "Sort by Artist",
-      "byPath": "Sort by Local Path",
-      "byAlbum": "Sort by Album",
-      "byDuration": "Sort by Duration",
-      "bySize": "Sort by Size",
-      "byMtime": "Sort by Modified Time",
-      "byCtime": "Sort by Created Time",
-      "byName": "Sort by Name",
-      "byTrackCount": "Sort by Song Count",
-      "byTrack": "Sort by Track Number"
+      "byTitle": "Title",
+      "byArtist": "Artist",
+      "byPath": "Local Path",
+      "byAlbum": "Album",
+      "byDuration": "Duration",
+      "bySize": "Size",
+      "byMtime": "Modified Time",
+      "byCtime": "Created Time",
+      "byName": "Name",
+      "byTrackCount": "Song Count",
+      "byTrack": "Track Number"
     },
     "context": {
       "play": "Play",
@@ -643,7 +724,8 @@
       "invert": "Invert",
       "addToQueue": "Add to Queue",
       "download": "Batch Download",
-      "exit": "Exit"
+      "exit": "Exit",
+      "exitSelection": "Exit Selection"
     },
     "delete": {
       "removeConfirmOne": "Remove \"{title}\" from {type}?",
@@ -685,6 +767,10 @@
   },
   "liked": {
     "title": "Liked Songs",
+    "action": {
+      "add": "Favorite",
+      "remove": "Remove from favorites"
+    },
     "tabs": {
       "local": "Local",
       "online": "Online"
@@ -744,7 +830,8 @@
       "capacityFull": "Not enough cloud space",
       "riskTip": "Uploading may get your account flagged or restricted, so use it with care. After uploading, the cloud needs some time to match the song — refresh again later to check.",
       "error": "Upload failed",
-      "errorWithCode": "Upload failed ({code})"
+      "errorWithCode": "Upload failed ({code})",
+      "unavailable": "Uploading is not available on mobile"
     }
   },
   "history": {
@@ -756,6 +843,7 @@
   },
   "download": {
     "title": "Downloads",
+    "button": "Download",
     "activeCount": "{count} in progress",
     "clearFinished": "Clear finished",
     "clearConfirmTitle": "Clear finished tasks",
@@ -768,6 +856,11 @@
     "empty": "No download tasks",
     "emptyDone": "No completed downloads yet",
     "qualityDefault": "Follow Default",
+    "qualityDialogTitle": "Choose download quality",
+    "qualityDialogDescription": "The song is queued right after you pick a quality",
+    "qualityCurrent": "Current quality: {quality}",
+    "qualityCurrentTag": "Current",
+    "qualityFollowHint": "Use the default quality from settings",
     "cancel": "Cancel",
     "retry": "Retry",
     "openFolder": "Show in folder",
@@ -907,13 +1000,17 @@
       "androidStorage": "Storage & Cache",
       "androidNotifications": "Notifications & Background Playback",
       "androidLibrary": "Library Permission",
-      "uiScale": "Interface scale"
+      "uiScale": "Interface scale",
+      "legal": "Terms and privacy"
     },
     "about": {
       "checkUpdate": "Check for Updates",
       "checking": "Checking",
       "newVersion": "Update Available",
-      "openLogs": "Open Logs",
+      "updateFound": "New version v{version} available",
+      "updateLatest": "You are on the latest version",
+      "updateFailed": "Failed to check for updates",
+      "openRelease": "Download",
       "officialSite": "Official Site",
       "showMore": "More Contributors",
       "collapse": "Collapse",
@@ -1501,11 +1598,22 @@
       "label": "Opacity",
       "description": "Adjust the overall opacity of the floating lyric"
     },
+    "desktopLyricMaxWidth": {
+      "label": "Max width",
+      "description": "Width limit for the horizontal floating lyric, 0 means no limit; overflow scrolls with the singing"
+    },
+    "desktopLyricMaxHeight": {
+      "label": "Max height",
+      "description": "Height limit for the vertical floating lyric, 0 means no limit; overflow scrolls with the singing"
+    },
     "desktopLyricOverlay": {
       "lock": "Lock",
       "unlock": "Unlock",
       "close": "Close",
-      "permissionRequired": "Allow \"Display over other apps\" first"
+      "permissionRequired": "Allow \"Display over other apps\" first",
+      "orientation": "Switch vertical / horizontal",
+      "locked": "Double-tap to unlock",
+      "windowRejected": "The system refused to show the overlay. Allow \"Display over other apps\" for this app"
     },
     "desktopLyricOrientation": {
       "label": "Orientation",
@@ -2257,21 +2365,39 @@
       "test": {
         "menu": "Test",
         "title": "Plugin test",
-        "subtitle": "Run a search and resolve a playback URL on each source",
+        "subtitle": "Sends one lightweight search per source and records each platform's capabilities and latency",
         "run": "Run again",
         "running": "Testing",
-        "search": "Search",
-        "url": "Playback URL",
-        "searchOk": "{count} hits · first “{name}”",
+        "supportSearch": "Searchable",
+        "noSearch": "No search",
+        "latency": "Latency",
+        "testing": "Testing…",
+        "searchOk": "{count} results · first “{name}”",
         "searchEmpty": "No results",
-        "searchFail": "Search failed",
-        "urlOk": "Resolved on {host}",
-        "urlFail": "Failed to resolve",
-        "skipSearch": "No search action",
-        "skipUrl": "No URL action",
-        "urlNoSong": "No track available",
-        "summary": "{passed}/{total} sources passed · {time} in total",
-        "noSources": "This plugin reported no sources"
+        "skipSearch": "No search capability",
+        "quality": "Quality {list}",
+        "action": {
+          "musicSearch": "Search",
+          "musicUrl": "Direct link",
+          "musicLyric": "Lyrics",
+          "musicPic": "Cover",
+          "musicComment": "Comments",
+          "menuClick": "Menu"
+        },
+        "qualityName": {
+          "hiRes": "Hi-Res",
+          "lossless": "Lossless",
+          "hq": "HQ",
+          "sq": "SQ",
+          "lq": "LQ"
+        },
+        "summary": "{ok} / {total} sources searchable",
+        "noSearchableSources": "This plugin declared no searchable source",
+        "noSources": "This plugin reported no sources",
+        "reason": {
+          "timeout": "Connection timed out",
+          "unknown": "Request failed"
+        }
       },
       "uninstallConfirmTitle": "Uninstall Plugin",
       "uninstallConfirm": "Are you sure you want to uninstall \"{name}\"? This action cannot be undone.",
@@ -2419,7 +2545,8 @@
     },
     "downloadQuality": {
       "label": "Download Quality",
-      "description": "Preferred quality for downloads; actual availability depends on platform and account"
+      "description": "Preferred quality for downloads; with Follow Default you pick a quality before each download. Availability depends on platform and account",
+      "followDefault": "Follow Default"
     },
     "downloadUsePlayback": {
       "label": "Simulate Playback for Download",
@@ -2498,8 +2625,8 @@
       "downloadUnsupported": "This build cannot pick a download folder yet"
     },
     "notificationLyricAsTitle": {
-      "label": "Use lyric line as notification title",
-      "description": "The playback card title follows the current lyric line, while the song and artist move to the subtitle"
+      "label": "Notification lyrics",
+      "description": "Use the lyric line as the notification title"
     },
     "androidBackgroundPanel": {
       "label": "Notifications & Background Playback",
@@ -2526,6 +2653,11 @@
     "uiZoom": {
       "label": "Interface scale",
       "description": "Scale the whole interface; mobile applies a page zoom"
+    },
+    "agreementEntry": {
+      "label": "Terms of Service and Privacy Policy",
+      "description": "Open the full text of the current Terms of Service and Privacy Policy",
+      "open": "Open"
     }
   },
   "collection": {
@@ -2677,5 +2809,66 @@
       "discNumber": "Disc No.",
       "lyrics": "Embedded Lyrics"
     }
+  },
+  "androidBack": {
+    "exitHint": "Press back again to exit"
+  },
+  "onboarding": {
+    "language": {
+      "title": "Choose your language",
+      "subtitle": "The interface switches immediately; you can change it later under Settings → General",
+      "start": "Get started"
+    },
+    "appearance": {
+      "title": "Appearance and theme",
+      "subtitle": "Pick a theme mode and accent color; adjust them later under Settings → Appearance"
+    },
+    "permissions": {
+      "title": "Notifications and background playback",
+      "subtitle": "These keep playback controls in the notification shade and keep music playing when the screen is off",
+      "notification": {
+        "title": "Playback notifications",
+        "desc": "Android 13 and above requires notification permission, otherwise no controls appear while playing",
+        "enabled": "Enabled",
+        "disabled": "Not enabled",
+        "enable": "Enable notifications",
+        "denied": "Denied — you can enable it manually in system settings"
+      },
+      "background": {
+        "title": "Background running",
+        "desc": "If the system stops background playback, allow this app to run in the background in system settings"
+      },
+      "openSettings": "Open settings",
+      "later": "Set up later"
+    },
+    "library": {
+      "title": "Music folders and first scan",
+      "subtitle": "Add the folders to index and SPlayer-Next builds the library automatically. You can add several folders now or later",
+      "scan": "Start scanning",
+      "scanning": "Scanning",
+      "scanHint": "Scanning reads audio files in the selected folders and only starts when you tap the button",
+      "noDirHint": "No folder added yet. Skip for now and add one later under Settings → Library",
+      "dirs": "Library folders",
+      "add": "Add folder",
+      "remove": "Remove"
+    },
+    "login": {
+      "title": "Sign in to NetEase Cloud Music",
+      "subtitle": "Signing in enables NetEase audio sources and synced favorites and playlists; local playback works without it",
+      "login": "Sign in to NetEase",
+      "skip": "Skip for now",
+      "loggedIn": "Signed in",
+      "logout": "Sign out",
+      "hint": "You can also sign in later from Settings → Platform sign-in"
+    },
+    "agreement": {
+      "title": "Terms of Service and Privacy Policy",
+      "subtitle": "Please read and accept the following terms and privacy policy before continuing"
+    },
+    "next": "Next",
+    "back": "Back",
+    "finish": "Finish",
+    "footer": "Anything skipped here can be adjusted later in Settings",
+    "skip": "Skip"
   }
 }

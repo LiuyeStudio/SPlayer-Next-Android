@@ -3,7 +3,7 @@ import { resolveAlias, uniquifyAliases } from "./aliases";
 
 describe("音源别名", () => {
   it("内置平台沿用平台简写", () => {
-    expect(resolveAlias({ platform: "netease" })).toBe("NCM");
+    expect(resolveAlias({ platform: "netease" })).toBe("WY");
     expect(resolveAlias({ platform: "qqmusic" })).toBe("QM");
     expect(resolveAlias({ platform: "kugou" })).toBe("KG");
   });

@@ -227,32 +227,45 @@ watch(dialogOpen, (open) => {
 </script>
 
 <template>
-  <!-- 搜索框触发器与听歌识曲 -->
+  <!-- 听歌识曲与搜索框触发器：紧凑布局下菜单、识曲、搜索三个按钮保持同一套外观 -->
   <div class="flex items-center gap-2 shrink-0">
-    <div
-      role="button"
-      :aria-label="t('nav.searchPlaceholder')"
-      class="app-no-drag w-60 lt-compact:w-40 lt-md:w-11 h-10 lt-md:h-11 px-4 lt-md:px-0 cursor-pointer flex items-center lt-md:justify-center gap-2 rounded-full border border-solid bg-on-surface/3 border-on-surface/15 search-trigger transition-colors duration-250 select-none"
-      @click="dialogOpen = true"
-      @contextmenu.prevent="dialogOpen = true"
-      @mousedown.prevent
-    >
-      <IconLucideSearch class="size-4 text-on-surface-variant/50 shrink-0" />
-      <span class="flex-1 min-w-0 truncate text-base text-on-surface-variant/40 lt-md:hidden">
-        {{ t("nav.searchPlaceholder") }}
-      </span>
-    </div>
     <SButton
       v-if="can('audioCapture')"
       class="app-no-drag shrink-0"
       variant="tertiary"
       circle
-      :size="40"
-      :icon-size="20"
+      :size="isCompact ? 44 : 40"
+      :icon-size="isCompact ? 22 : 20"
       @click="recognitionOpen = true"
     >
       <template #icon><IconLucideAudioWaveform /></template>
     </SButton>
+    <SButton
+      v-if="isCompact"
+      class="app-no-drag shrink-0"
+      variant="tertiary"
+      circle
+      :size="44"
+      :icon-size="22"
+      :title="t('nav.searchPlaceholder')"
+      @click="dialogOpen = true"
+    >
+      <template #icon><IconLucideSearch /></template>
+    </SButton>
+    <div
+      v-else
+      role="button"
+      :aria-label="t('nav.searchPlaceholder')"
+      class="app-no-drag w-60 h-10 px-4 cursor-pointer flex items-center gap-2 rounded-full border border-solid bg-on-surface/3 border-on-surface/15 search-trigger transition-colors duration-250 select-none"
+      @click="dialogOpen = true"
+      @contextmenu.prevent="dialogOpen = true"
+      @mousedown.prevent
+    >
+      <IconLucideSearch class="size-4 text-on-surface-variant/50 shrink-0" />
+      <span class="flex-1 min-w-0 truncate text-base text-on-surface-variant/40">
+        {{ t("nav.searchPlaceholder") }}
+      </span>
+    </div>
   </div>
   <!-- 听歌识曲 -->
   <RecognitionDialog v-if="can('audioCapture')" v-model:open="recognitionOpen" />

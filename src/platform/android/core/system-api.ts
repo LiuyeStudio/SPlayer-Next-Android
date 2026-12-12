@@ -5,6 +5,7 @@ import type { IpcResponse, Track } from "@shared/types/player";
 import { subscribeNativeEvent } from "../native";
 import { httpPlugin } from "../plugins/http";
 import { storePlugin } from "../plugins/store";
+import { openExternalNative } from "../plugins/system";
 import type { SystemApi } from "../types";
 import { saveBlob } from "./file-transfer";
 import { removePath } from "./json-file";
@@ -92,10 +93,32 @@ const listFonts = async (): Promise<string[]> => {
  * @param highlight - 目标设置项，仅用于告警
  */
 const openSettings = async (category?: string, highlight?: string): Promise<void> => {
-  const result = await callStoreExtension("openAppSettings");
-  if (result.ok) return;
+  const result = await callStoreExtension<{ ok: boolean }>("openAppSettings");
+  if (result.value?.ok) return;
   const target = `${category ?? "应用"}${highlight ? `.${highlight}` : ""}`;
-  console.warn(`[android] 打开系统设置失败：原生扩展缺失（${target}）`);
+  console.warn(`[android] 打开系统设置失败：原生扩展缺失或系统页面不可用（${target}）`);
+};
+
+/**
+ * 查询通知权限
+ *
+ * 原生扩展缺失时按已授权处理，避免引导页把 Web 端或旧安装包判成缺权限而卡住
+ * @returns 通知权限是否可用
+ */
+const checkNotificationPermission = async (): Promise<boolean> => {
+  const result = await callStoreExtension<{ granted: boolean }>("checkNotificationPermission");
+  return result.value?.granted ?? true;
+};
+
+/**
+ * 申请通知权限
+ *
+ * 系统弹框关闭后才返回，用户拒过一次后系统不再弹框，此时直接得到 false
+ * @returns 申请后的通知权限状态
+ */
+const requestNotificationPermission = async (): Promise<boolean> => {
+  const result = await callStoreExtension<{ granted: boolean }>("requestNotificationPermission");
+  return result.value?.granted ?? true;
 };
 
 /**
@@ -158,6 +181,15 @@ const fetchRemoteBytes = async (url: string): Promise<IpcResponse<Buffer | null>
   }
 };
 
+/** Android 追加在系统分组上的能力，桌面类型里没有，调用方需运行时探测 */
+interface AndroidSystemApi extends SystemApi {
+  /**
+   * 交给系统浏览器打开外链
+   * @param url - http(s) 地址
+   */
+  openExternal: (url: string) => Promise<void>;
+}
+
 /**
  * 创建系统分组实现
  *
@@ -166,7 +198,7 @@ const fetchRemoteBytes = async (url: string): Promise<IpcResponse<Buffer | null>
  * @param osInfo - 可被插件异步修正的系统信息对象
  * @returns 系统 API
  */
-const buildSystemApi = (osInfo: SystemApi["osInfo"]): SystemApi => ({
+const buildSystemApi = (osInfo: SystemApi["osInfo"]): AndroidSystemApi => ({
   installType: "portable",
   platform: "android",
   osInfo,
@@ -178,6 +210,8 @@ const buildSystemApi = (osInfo: SystemApi["osInfo"]): SystemApi => ({
   focusMainWindow: async () => {},
   openSettings,
   onOpenSettings: () => noop,
+  checkNotificationPermission,
+  requestNotificationPermission,
   listFonts,
   fetchRemoteBytes,
   saveFile,
@@ -196,6 +230,7 @@ const buildSystemApi = (osInfo: SystemApi["osInfo"]): SystemApi => ({
     return result.value?.paths ?? [];
   },
   getPathForFile: () => "",
+  openExternal: openExternalNative,
 });
 
 /**

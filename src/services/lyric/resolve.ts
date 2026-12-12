@@ -77,11 +77,13 @@ export const embeddedLyricFromDetail = (detail: TrackDetail | null): LocalLyric 
   };
 };
 
-/** 平台主格式可达列表 */
+/** 平台主格式可达列表，酷我与咪咕只有普通 lrc，拿不到逐字格式 */
 const PLATFORM_MAIN_FORMATS: Record<Platform, LyricFormat[]> = {
   netease: ["yrc", "lrc"],
   qqmusic: ["qrc", "lrc"],
   kugou: ["krc", "lrc"],
+  kuwo: ["lrc"],
+  migu: ["lrc"],
 };
 
 /**

@@ -146,6 +146,10 @@ const searchSource = async (
       }));
     case "ttml":
       return searchTTMLCandidates(keyword, track);
+    case "kuwo":
+    case "migu":
+      // 桌面端没有酷我 / 咪咕的歌词接口，按无候选处理
+      return [];
   }
 };
 

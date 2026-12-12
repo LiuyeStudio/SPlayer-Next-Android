@@ -7,12 +7,21 @@ def junitVersion = rootProject.ext.junitVersion
 def androidxJunitVersion = rootProject.ext.androidxJunitVersion
 def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
 
+// 发行签名信息放在 android/keystore.properties，不进版本库
+def keystorePropertiesFile = rootProject.file('keystore.properties')
+def keystoreProperties = new Properties()
+def hasReleaseKeystore = keystorePropertiesFile.exists()
+if (hasReleaseKeystore) {
+    keystorePropertiesFile.withInputStream { keystoreProperties.load(it) }
+}
+
 android {
     namespace = "com.splayer.next"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
         applicationId "com.splayer.next"
         minSdkVersion rootProject.ext.minSdkVersion
+        // 无 CI 注入，发版时手动递增：覆盖安装要求版本号不降低
         versionCode 2
         versionName "1.2.1"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
@@ -22,11 +31,53 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        release {
+            if (keystorePropertiesFile.exists()) {
+                storeFile rootProject.file("app/${keystoreProperties['storeFile']}")
+                storePassword keystoreProperties['storePassword']
+                keyAlias keystoreProperties['keyAlias']
+                keyPassword keystoreProperties['keyPassword']
+            }
+        }
+    }
     buildTypes {
+        debug {
+            // 与 release 共用发行证书，否则覆盖安装会报 INSTALL_FAILED_UPDATE_INCOMPATIBLE
+            if (hasReleaseKeystore) {
+                signingConfig signingConfigs.release
+            } else {
+                logger.warn("[SPlayer] 缺少 android/keystore.properties，debug 回退到默认调试签名，无法覆盖安装发行包")
+            }
+        }
         release {
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (hasReleaseKeystore) {
+                signingConfig signingConfigs.release
+            }
         }
+    }
+    // 发行构建跳过 lintVital：本机镜像无法解析 lint 模型需要的传递依赖
+    lint {
+        checkReleaseBuilds false
+        abortOnError false
+    }
+}
+
+// release 必须带发行证书，缺失时直接失败，避免静默产出未签名包
+if (!hasReleaseKeystore) {
+    def requireReleaseKeystore = tasks.register('requireReleaseKeystore') {
+        doFirst {
+            throw new GradleException(
+                "[SPlayer] 缺少 android/keystore.properties，release 构建中止：请参照 keystore.properties.example 配置发行签名"
+            )
+        }
+    }
+    tasks.matching {
+        it.name == 'packageRelease' || it.name == 'assembleRelease' || it.name == 'bundleRelease'
+    }.configureEach {
+        dependsOn requireReleaseKeystore
     }
 }
 

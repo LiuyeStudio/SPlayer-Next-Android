@@ -5,6 +5,7 @@ import type { PlaybackContext } from "@shared/types/player";
 import type { DropdownMenuItem } from "@/components/ui/SDropdownMenu.vue";
 import { useLibraryStore } from "@/stores/library";
 import SongList from "@/components/list/SongList.vue";
+import { useBatchToggle } from "@/composables/useBatchToggle";
 import { formatFileSize } from "@/utils/format";
 import IconFolderOpen from "~icons/lucide/folder-open";
 import IconRefreshCw from "~icons/lucide/refresh-cw";
@@ -59,8 +60,7 @@ const scanPercent = computed(() => {
 const folderDialogOpen = ref(false);
 
 const moreMenuItems = computed<DropdownMenuItem[]>(() => [
-  { key: "batchManage", label: t("songList.batch.manage"), icon: IconLucideListChecks },
-  { key: "folders", label: t("library.folders"), icon: IconFolderOpen, separator: true },
+  { key: "folders", label: t("library.folders"), icon: IconFolderOpen },
   {
     key: "scan",
     label: scanning.value ? t("library.scanning") : t("library.scanAll"),
@@ -69,13 +69,12 @@ const moreMenuItems = computed<DropdownMenuItem[]>(() => [
   },
 ]);
 
+/** 顶栏批量管理按钮：进入 / 退出多选 */
+const { batchActive, toggleBatch } = useBatchToggle(songListRef);
+
 // 更多菜单
 const handleMoreMenu = (key: string): void => {
   switch (key) {
-    // 批量管理
-    case "batchManage":
-      songListRef.value?.enterBatch();
-      break;
     // 目录管理
     case "folders":
       folderDialogOpen.value = true;
@@ -93,10 +92,8 @@ onMounted(async () => {
   if (!initialized.value) {
     await libraryStore.load();
   }
-  // 有目录即扫描：尚无曲目时全量，已有曲目时增量
-  if (scanDirs.value.length > 0) {
-    libraryStore.startScan(tracks.value.length > 0);
-  }
+  // 已有索引直接复用：进页不扫描，只有空曲库才补一次全量
+  await libraryStore.ensureInitialScan();
 });
 
 onUnmounted(() => {
@@ -174,6 +171,23 @@ onUnmounted(() => {
               <IconLucideRefreshCw :class="{ 'animate-spin': scanning }" />
             </template>
           </SButton>
+          <SButton
+            data-batch-toggle
+            variant="secondary"
+            circle
+            :type="batchActive ? 'primary' : 'default'"
+            :aria-pressed="batchActive"
+            :disabled="tracks.length === 0"
+            :title="batchActive ? t('songList.batch.exitSelection') : t('songList.batch.manage')"
+            :aria-label="
+              batchActive ? t('songList.batch.exitSelection') : t('songList.batch.manage')
+            "
+            @click="toggleBatch"
+          >
+            <template #icon>
+              <IconLucideListChecks />
+            </template>
+          </SButton>
           <SDropdownMenu :items="moreMenuItems" align="start" @select="handleMoreMenu">
             <template #trigger>
               <SButton variant="secondary" circle>
@@ -189,7 +203,7 @@ onUnmounted(() => {
           :placeholder="t('common.search')"
           clearable
           round
-          class="w-40 focus-within:w-56 lt-compact:w-32 lt-compact:focus-within:w-40"
+          class="w-40 focus-within:w-56 lt-compact:w-0 lt-compact:min-w-0 lt-compact:flex-1 lt-compact:max-w-40"
           data-search-input
         >
           <template #prefix>

@@ -17,80 +17,152 @@
     "failed": "更新失败，请稍后重试",
     "installing": "正在启动安装程序"
   },
-  "onboarding": {
-    "next": "下一步",
-    "back": "上一步",
-    "finish": "完成",
-    "footer": "可随时在「设置」中调整本次未配置的内容",
-    "welcome": {
-      "title": "欢迎使用 SPlayer-Next",
-      "subtitle": "一个现代化的桌面音乐播放器，完成几步设置即可开始享用",
-      "start": "开始设置",
-      "features": {
-        "local": {
-          "title": "本地音乐库",
-          "desc": "扫描本地目录，自动整理音乐库"
+  "agreement": {
+    "meta": "版本 1.0 · 生效日期 2026 年 1 月 1 日",
+    "pageTitle": "服务协议与隐私政策",
+    "pageHint": "本页仅用于查看，协议内容以当前应用版本内嵌文本为准",
+    "tabs": {
+      "tos": "服务协议",
+      "privacy": "隐私政策"
+    },
+    "scrollHint": "滚动阅读至结尾后可勾选",
+    "agree": "我已阅读并同意《服务协议》与《隐私政策》",
+    "accept": "同意并继续",
+    "tos": {
+      "title": "SPlayer-Next 服务协议",
+      "blocks": [
+        {
+          "heading": "一、协议范围与接受",
+          "body": [
+            "本协议是你与 SPlayer-Next（以下简称「本应用」）之间就安装、使用本应用所订立的协议。",
+            "本应用是一款运行在移动设备上的本地音乐播放器，用于播放与整理本机或你有权访问的音频文件，并可选择性接入第三方音乐平台账号、第三方音源与插件。",
+            "你开始使用本应用即视为已完整阅读并同意本协议全部条款；如不同意，请停止使用并卸载本应用。"
+          ]
         },
-        "quality": {
-          "title": "无损音质",
-          "desc": "原生音频引擎，支持多种无损格式"
+        {
+          "heading": "二、软件性质与授权",
+          "body": [
+            "本应用以客户端工具软件的形式提供，不运营面向公众的云端音乐服务，不自建账号体系，也不托管、上传你的音频文件。",
+            "在遵守仓库许可证的前提下，你可以在自己的设备上安装与运行本应用。",
+            "本应用按「现状」提供，开发者不对特定用途适用性、服务连续性、无错误运行作出承诺。"
+          ]
         },
-        "streaming": {
-          "title": "流媒体服务器",
-          "desc": "Subsonic / Jellyfin / Emby 等"
+        {
+          "heading": "三、你的使用义务",
+          "body": [
+            "你应确保导入本应用的音频、封面、歌词等素材来源合法，并具备相应的使用权利。",
+            "你不得利用本应用实施侵犯著作权、传播违法信息、绕过第三方平台付费或地域限制等行为。",
+            "第三方音源与插件由你自行选择启用，其启用的后果由你自行承担。"
+          ]
         },
-        "lyrics": {
-          "title": "丰富歌词体验",
-          "desc": "AMLL 逐字歌词，桌面歌词、灵动岛、任务栏歌词"
+        {
+          "heading": "四、第三方平台与外部服务",
+          "body": [
+            "登录第三方音乐平台（如网易云音乐、QQ 音乐、酷狗音乐）时，账号凭据仅保存在本机，由你的设备直接与该平台服务器交互。",
+            "第三方平台的内容版权、服务可用性与计费由该平台负责；平台接口调整可能导致对应功能不可用，本应用不因此承担赔偿责任。",
+            "应用内打开的外部链接会跳转到第三方页面，其内容与数据处理方式不受本应用控制。"
+          ]
+        },
+        {
+          "heading": "五、免责与责任限制",
+          "body": [
+            "因设备故障、系统升级、存储损坏或误删文件导致的数据丢失，本应用不承担责任，请自行备份音乐文件与曲库配置。",
+            "在法律允许的最大范围内，本应用不对你因使用或无法使用本应用而产生的间接损失、利润损失承担责任。",
+            "本应用不对通过第三方音源获取的内容的合法性作任何担保，相关风险由你自行判断与承担。"
+          ]
+        },
+        {
+          "heading": "六、协议变更与终止",
+          "body": [
+            "本应用可能随版本更新调整本协议，协议版本变化后会在应用内重新提示你阅读并确认。",
+            "你可以随时停止使用并卸载本应用以终止本协议；卸载不会删除你设备上已有的音频文件。"
+          ]
+        },
+        {
+          "heading": "七、其他",
+          "body": [
+            "本协议未尽事宜，适用你所在地法律中强制适用的规定。",
+            "如对本协议有疑问，可通过应用仓库的 Issue 反馈渠道联系开发者。"
+          ]
         }
-      }
+      ]
     },
-    "agreement": {
-      "title": "用户协议与免责声明",
-      "subtitle": "继续使用前，请阅读并同意以下协议",
-      "scrollHint": "请滚动阅读至结尾后再勾选",
-      "agree": "我已阅读并同意《用户协议与免责声明》",
-      "accept": "同意并继续"
-    },
-    "library": {
-      "title": "本地音乐库",
-      "subtitle": "添加要扫描的音乐文件夹，SPlayer-Next 会自动建立曲库索引。可以添加多个目录，也可以之后再添加"
-    },
-    "streaming": {
-      "title": "流媒体服务器",
-      "subtitle": "SPlayer-Next 支持连接 Subsonic 兼容服务和 Jellyfin / Emby，让你的家庭音乐服务器与播放器无缝集成",
-      "hint": "完成引导后，前往「设置 → 媒体源配置 → 流媒体管理」即可添加服务器并测试连接",
-      "servers": {
-        "subsonic": "Subsonic 兼容",
-        "navidrome": "Navidrome",
-        "jellyfin": "Jellyfin",
-        "emby": "Emby"
-      }
-    },
-    "preferences": {
-      "title": "语言与主题",
-      "subtitle": "选择界面语言与主题，进入应用后还可在「设置」中进一步调整",
-      "languageLabel": "界面语言",
-      "modeLabel": "主题模式",
-      "colorLabel": "主色调"
-    },
-    "hotkeys": {
-      "title": "快捷键",
-      "subtitle": "SPlayer-Next 内置了完整的播放控制快捷键，需要时随时调用",
-      "tips": {
-        "global": {
-          "title": "全局快捷键",
-          "desc": "无需聚焦应用窗口，例如媒体键即可控制播放、暂停、切歌"
+    "privacy": {
+      "title": "SPlayer-Next 隐私政策",
+      "blocks": [
+        {
+          "heading": "一、适用范围",
+          "body": [
+            "本政策说明本应用在运行过程中如何处理与你的设备、曲库以及第三方账号有关的信息。",
+            "本应用不自建云端账号体系，你无需注册开发者账号即可使用本地播放功能。"
+          ]
         },
-        "local": {
-          "title": "应用内快捷键",
-          "desc": "空格键播放暂停、左右切歌、Ctrl+F 搜索等常用操作"
+        {
+          "heading": "二、仅在本机处理的信息",
+          "body": [
+            "音乐库目录、曲目元数据、播放记录、收藏与播放列表、歌词与封面缓存、外观与播放设置，均保存在你的设备本地（应用私有目录或应用数据库）。",
+            "上述信息不会上传至开发者服务器；卸载应用或在系统应用管理中清除应用数据后，这些信息会被删除。"
+          ]
         },
-        "customize": {
-          "title": "自由定制",
-          "desc": "「设置 → 快捷键」中可以查看完整列表并修改绑定"
+        {
+          "heading": "三、设备权限与用途",
+          "body": [
+            "通知权限（Android 13 及以上）：用于显示播放控制与当前歌曲信息；拒绝后播放功能仍可使用，但通知栏不会出现播放控制。",
+            "音频读取权限：仅用于读取你在引导或设置中选定的音乐目录，以建立本地曲库索引。",
+            "前台服务与唤醒锁：用于应用退到后台后继续播放并更新进度。",
+            "悬浮窗权限：仅在开启悬浮歌词时用于在其他应用上层显示歌词。",
+            "网络与网络状态权限：用于向第三方音源、歌词与封面服务发起请求，以及检查应用更新。"
+          ]
+        },
+        {
+          "heading": "四、网络请求会携带哪些信息",
+          "body": [
+            "向第三方平台或音源发起请求时，会按该服务的要求携带曲目标识、你已登录的凭据以及设备的网络地址（IP），这是完成请求所必需；接收方为该第三方服务。",
+            "检查更新时向应用发布渠道请求版本信息，不会携带你的曲库内容。"
+          ]
+        },
+        {
+          "heading": "五、第三方账号凭据",
+          "body": [
+            "你在应用内登录第三方音乐平台后，登录 Cookie 或令牌仅保存在本机应用私有目录，用于代表你向该平台发起请求。",
+            "本应用不会将这些凭据上传至开发者服务器；退出登录或清除应用数据会删除它们。"
+          ]
+        },
+        {
+          "heading": "六、第三方插件与音源",
+          "body": [
+            "你自行导入的插件脚本可能访问网络或读取本机数据，其行为由插件作者决定，请只启用可信来源的插件。"
+          ]
+        },
+        {
+          "heading": "七、共享与披露",
+          "body": [
+            "本应用不向开发者以外的第三方出售或共享你的曲库与播放数据。",
+            "除法律明确要求或你明确指示外，本应用不会对外提供本机保存的数据。"
+          ]
+        },
+        {
+          "heading": "八、你的控制权",
+          "body": [
+            "你可以在设置中随时移除音乐库目录、退出第三方账号、关闭悬浮歌词与通知。",
+            "你可以在系统设置中撤销已授予的权限，或在系统应用管理中清除本应用的全部数据。",
+            "服务协议与隐私政策可随时在「设置 → 其他 → 服务协议与隐私政策」重新查看。"
+          ]
+        },
+        {
+          "heading": "九、未成年人",
+          "body": [
+            "若你未满 18 周岁，请在监护人陪同下阅读本协议与政策，并在获得监护人同意后使用本应用。"
+          ]
+        },
+        {
+          "heading": "十、政策更新与联系方式",
+          "body": [
+            "本政策可能随应用版本更新调整，重大变更会在应用内重新提示你阅读并确认。",
+            "相关问题可通过应用仓库的 Issue 反馈渠道联系开发者。"
+          ]
         }
-      }
+      ]
     }
   },
   "agreementUpdate": {
@@ -148,6 +220,9 @@
     "loading": "评论加载中...",
     "empty": "暂无评论",
     "noSource": "没有可用的评论来源",
+    "unsupported": "该平台暂不支持评论",
+    "noMatch": "没有匹配到网易云歌曲，无法获取评论",
+    "refresh": "刷新评论",
     "location": "来自{location}",
     "page": "第 {page} / {total} 页"
   },
@@ -256,16 +331,20 @@
   "recognition": {
     "title": "听歌识曲",
     "entry": "听歌识曲",
-    "description": "识别正在播放的音乐",
     "start": "开始识别",
     "sourceLabel": "音频来源",
-    "hint": {
-      "system": "我们会采集系统中的一小段声音进行识别",
-      "microphone": "靠近声源并保持环境安静，识别效果会更好"
-    },
     "source": {
-      "system": "系统声音",
-      "microphone": "麦克风"
+      "system": "桌面音频",
+      "microphone": "麦克风",
+      "systemAudio": "桌面音频",
+      "builtinMic": "内置麦克风",
+      "externalMic": "外接麦克风",
+      "micFallback": "麦克风 {index}",
+      "current": "当前设备",
+      "selected": "已选中",
+      "page": "第 {page} 页",
+      "prevPage": "上一页",
+      "nextPage": "下一页"
     },
     "phase": {
       "capturing": "正在收听…",
@@ -430,7 +509,9 @@
     "platformNames": {
       "netease": "网易云音乐",
       "qqmusic": "QQ 音乐",
-      "kugou": "酷狗音乐"
+      "kugou": "酷狗音乐",
+      "kuwo": "酷我音乐",
+      "migu": "咪咕音乐"
     },
     "platformState": {
       "loading": "音源插件正在加载，稍后自动恢复",
@@ -610,17 +691,17 @@
       "default": "默认",
       "asc": "正序",
       "desc": "倒序",
-      "byTitle": "按标题",
-      "byArtist": "按歌手",
-      "byAlbum": "按专辑",
-      "byPath": "按文件路径",
-      "byDuration": "按时长",
-      "bySize": "按大小",
-      "byMtime": "按修改时间",
-      "byCtime": "按创建时间",
-      "byName": "按名称",
-      "byTrackCount": "按歌曲数量",
-      "byTrack": "按曲目编号"
+      "byTitle": "标题",
+      "byArtist": "歌手",
+      "byAlbum": "专辑",
+      "byPath": "文件路径",
+      "byDuration": "时长",
+      "bySize": "大小",
+      "byMtime": "修改时间",
+      "byCtime": "创建时间",
+      "byName": "名称",
+      "byTrackCount": "歌曲数量",
+      "byTrack": "曲目编号"
     },
     "context": {
       "play": "播放",
@@ -643,7 +724,8 @@
       "invert": "反选",
       "addToQueue": "添加到播放列表",
       "download": "批量下载",
-      "exit": "退出"
+      "exit": "退出",
+      "exitSelection": "退出多选"
     },
     "delete": {
       "removeConfirmOne": "确认从{type}移除「{title}」？",
@@ -685,6 +767,10 @@
   },
   "liked": {
     "title": "我喜欢的音乐",
+    "action": {
+      "add": "收藏",
+      "remove": "取消收藏"
+    },
     "tabs": {
       "local": "本地",
       "online": "在线"
@@ -744,7 +830,8 @@
       "capacityFull": "云盘空间不足",
       "riskTip": "上传操作可能会导致账号被风控，请谨慎使用。上传完成后云端需要一段时间进行匹配，可稍后再刷新查看",
       "error": "上传失败",
-      "errorWithCode": "上传失败（{code}）"
+      "errorWithCode": "上传失败（{code}）",
+      "unavailable": "移动端暂不支持上传"
     }
   },
   "history": {
@@ -756,6 +843,7 @@
   },
   "download": {
     "title": "下载管理",
+    "button": "下载",
     "activeCount": "{count} 个进行中",
     "clearFinished": "清空已完成",
     "clearConfirmTitle": "清空已完成任务",
@@ -768,6 +856,11 @@
     "empty": "暂无下载任务",
     "emptyDone": "还没有下载完成的歌曲",
     "qualityDefault": "跟随默认",
+    "qualityDialogTitle": "选择下载音质",
+    "qualityDialogDescription": "选定音质后立即加入下载队列",
+    "qualityCurrent": "当前音质：{quality}",
+    "qualityCurrentTag": "当前",
+    "qualityFollowHint": "使用设置中的默认音质",
     "cancel": "取消",
     "retry": "重试",
     "openFolder": "打开所在文件夹",
@@ -907,13 +1000,17 @@
       "androidStorage": "存储与缓存",
       "androidNotifications": "通知与后台播放",
       "androidLibrary": "曲库权限",
-      "uiScale": "界面缩放"
+      "uiScale": "界面缩放",
+      "legal": "服务协议与隐私政策"
     },
     "about": {
       "checkUpdate": "检查更新",
       "checking": "检查中",
       "newVersion": "发现新版本",
-      "openLogs": "打开日志",
+      "updateFound": "发现新版本 v{version}",
+      "updateLatest": "已是最新版本",
+      "updateFailed": "检查更新失败",
+      "openRelease": "前往下载",
       "officialSite": "官方网站",
       "showMore": "更多贡献者",
       "collapse": "收起",
@@ -1501,11 +1598,22 @@
       "label": "不透明度",
       "description": "调整悬浮歌词整体的不透明度"
     },
+    "desktopLyricMaxWidth": {
+      "label": "最大宽度",
+      "description": "横排悬浮歌词的宽度上限，0 为不限制；超出上限后随演唱横向滚动"
+    },
+    "desktopLyricMaxHeight": {
+      "label": "最大高度",
+      "description": "竖排悬浮歌词的高度上限，0 为不限制；超出上限后随演唱纵向滚动"
+    },
     "desktopLyricOverlay": {
       "lock": "锁定",
       "unlock": "解锁",
       "close": "关闭",
-      "permissionRequired": "请先允许「显示在其他应用上层」权限"
+      "permissionRequired": "请先允许「显示在其他应用上层」权限",
+      "orientation": "切换竖排/横排",
+      "locked": "双击解锁",
+      "windowRejected": "系统拒绝显示悬浮窗，请在系统设置允许本应用「显示在其他应用上层」"
     },
     "desktopLyricOrientation": {
       "label": "排列方向",
@@ -2257,21 +2365,39 @@
       "test": {
         "menu": "测试",
         "title": "插件测试",
-        "subtitle": "逐个音源试一次搜索与取播放地址",
+        "subtitle": "逐个音源请求一次轻量搜索，单独记录每个平台的能力与延迟",
         "run": "重新测试",
         "running": "测试中",
-        "search": "搜索",
-        "url": "播放地址",
+        "supportSearch": "支持搜索",
+        "noSearch": "不支持搜索",
+        "latency": "延迟",
+        "testing": "测试中…",
         "searchOk": "命中 {count} 首 · 首条《{name}》",
         "searchEmpty": "没有搜到结果",
-        "searchFail": "搜索失败",
-        "urlOk": "已取到 {host} 的地址",
-        "urlFail": "取址失败",
         "skipSearch": "未声明搜索能力",
-        "skipUrl": "未声明取址能力",
-        "urlNoSong": "没有可用于取址的歌曲",
-        "summary": "{passed}/{total} 个音源通过 · 用时 {time}",
-        "noSources": "该插件没有上报音源"
+        "quality": "音质 {list}",
+        "action": {
+          "musicSearch": "搜索",
+          "musicUrl": "直链",
+          "musicLyric": "歌词",
+          "musicPic": "封面",
+          "musicComment": "评论",
+          "menuClick": "菜单"
+        },
+        "qualityName": {
+          "hiRes": "Hi-Res",
+          "lossless": "无损",
+          "hq": "高品质",
+          "sq": "标准",
+          "lq": "低品质"
+        },
+        "summary": "{ok} / {total} 个音源搜索可用",
+        "noSearchableSources": "该插件没有声明搜索能力的音源",
+        "noSources": "该插件没有上报音源",
+        "reason": {
+          "timeout": "连接超时",
+          "unknown": "请求失败"
+        }
       },
       "uninstallConfirmTitle": "卸载插件",
       "uninstallConfirm": "确定要卸载插件「{name}」吗？此操作不可撤销。",
@@ -2419,7 +2545,8 @@
     },
     "downloadQuality": {
       "label": "下载音质",
-      "description": "下载时优先使用的音质，实际可用受平台与账号权限限制"
+      "description": "下载时优先使用的音质；选择「跟随默认」时每次下载前会先询问，实际可用受平台与账号权限限制",
+      "followDefault": "跟随默认"
     },
     "downloadUsePlayback": {
       "label": "模拟播放下载",
@@ -2498,8 +2625,8 @@
       "downloadUnsupported": "当前安装包暂不支持选择下载目录"
     },
     "notificationLyricAsTitle": {
-      "label": "通知栏用歌词当标题",
-      "description": "播放控件的标题滚动显示当前歌词行，曲名与歌手移到副标题"
+      "label": "通知栏歌词",
+      "description": "通知栏用歌词当标题"
     },
     "androidBackgroundPanel": {
       "label": "通知与后台播放",
@@ -2526,6 +2653,11 @@
     "uiZoom": {
       "label": "界面缩放",
       "description": "调整整体界面大小，移动端按比例缩放整个页面"
+    },
+    "agreementEntry": {
+      "label": "服务协议与隐私政策",
+      "description": "查看当前生效的《服务协议》与《隐私政策》全文",
+      "open": "查看"
     }
   },
   "collection": {
@@ -2677,5 +2809,66 @@
       "discNumber": "碟号",
       "lyrics": "内嵌歌词"
     }
+  },
+  "androidBack": {
+    "exitHint": "再按一次退出应用"
+  },
+  "onboarding": {
+    "language": {
+      "title": "选择界面语言",
+      "subtitle": "界面文案会立即切换，之后也能在「设置 → 通用」里再次修改",
+      "start": "开始设置"
+    },
+    "appearance": {
+      "title": "外观与主题",
+      "subtitle": "选择主题模式与主色调，随时可在「设置 → 外观」中继续调整"
+    },
+    "permissions": {
+      "title": "通知与后台保活",
+      "subtitle": "开启后才能看到播放控制通知，并让音乐在锁屏与切到后台后继续播放",
+      "notification": {
+        "title": "播放通知",
+        "desc": "Android 13 及以上需要通知权限，否则播放时通知栏不会出现控制按钮",
+        "enabled": "已开启",
+        "disabled": "未开启",
+        "enable": "开启通知",
+        "denied": "已拒绝，可去系统设置手动开启"
+      },
+      "background": {
+        "title": "后台运行",
+        "desc": "若后台播放被系统清理，可在系统设置中允许本应用后台运行"
+      },
+      "openSettings": "去设置",
+      "later": "稍后设置"
+    },
+    "library": {
+      "title": "音乐库目录与首次扫描",
+      "subtitle": "添加要扫描的音乐文件夹，SPlayer-Next 会自动建立曲库索引。可以添加多个目录，也可以之后再添加",
+      "scan": "开始扫描",
+      "scanning": "扫描中",
+      "scanHint": "扫描会读取所选目录下的音频文件，只在点击按钮后开始",
+      "noDirHint": "还没有添加目录，可先跳过，之后在「设置 → 音乐库」中添加",
+      "dirs": "音乐库目录",
+      "add": "添加目录",
+      "remove": "移除"
+    },
+    "login": {
+      "title": "登录网易云账号",
+      "subtitle": "登录后可播放网易云音源、同步收藏与歌单；不登录也可继续使用本地曲库",
+      "login": "登录网易云",
+      "skip": "跳过登录",
+      "loggedIn": "已登录",
+      "logout": "退出登录",
+      "hint": "也可以稍后在「设置 → 平台登录」中登录"
+    },
+    "agreement": {
+      "title": "服务协议与隐私政策",
+      "subtitle": "继续进入应用前，请阅读并同意以下协议与隐私政策"
+    },
+    "next": "下一步",
+    "back": "上一步",
+    "finish": "完成",
+    "footer": "可随时在「设置」中调整本次未配置的内容",
+    "skip": "跳过"
   }
 }

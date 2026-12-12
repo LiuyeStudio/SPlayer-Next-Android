@@ -6,6 +6,7 @@ import { resolveByPlugin } from "@/services/audioSource";
 import { resolveNeteaseDownloadUrl } from "@/apis/song/netease";
 import { resolveQQMusicUrl } from "@/apis/song/qqmusic";
 import { resolveKugouUrl } from "@/apis/song/kugou";
+import { resolveKuwoUrl } from "@/apis/song/kuwo";
 
 /** 下载源解析结果 */
 export interface DownloadSource {
@@ -52,6 +53,11 @@ export const resolveDownloadSource = async (
   }
   if (track.source === "kugou") {
     const resolved = await resolveKugouUrl(track, level);
+    if (resolved.available) return { url: resolved.url };
+  }
+  // 酷我官方接口只给一条直链，音质参数被忽略，因此不参与档位筛选
+  if (track.source === "kuwo") {
+    const resolved = await resolveKuwoUrl(track);
     if (resolved.available) return { url: resolved.url };
   }
   // 其他播放源走插件

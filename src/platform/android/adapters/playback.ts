@@ -27,7 +27,7 @@ import type {
   Track,
   TrackDetail,
 } from "@shared/types/player";
-import { queueLength } from "@/stores/queue";
+import { queue, queueLength } from "@/stores/queue";
 import { httpPlugin } from "../plugins/http";
 import type {
   NativeEqualizerSettings,
@@ -41,6 +41,7 @@ import { onPlayerEvent, playerPlugin } from "../plugins/player";
 import type { MotionCoverApi } from "../types";
 import { findSidecarLyricFiles } from "../lyrics/local";
 import { libraryPlugin } from "../plugins/library";
+import { armNativeNextItem, installNativeNextItemWatchers } from "./nativeNextItem";
 import { reportStreamingPlayback, resolveStreamingPlaybackSource } from "./streaming";
 import { stubApi } from "./stub";
 
@@ -110,6 +111,8 @@ let equalizer: NativeEqualizerSettings = {
 };
 let normalizationEnabled = false;
 let fadeDurationMs = 0;
+/** 淡入淡出同步失败只记一次日志，避免设置页每次失焦都刷屏 */
+let fadeDurationWarned = false;
 let queueIndex = -1;
 let liked = false;
 let lastFft: FftData = { ldata: [], rdata: [] };
@@ -137,6 +140,9 @@ const listeners = new Set<(event: PlayerEvent) => void>();
 
 /** 现在播放适配器注册的通知刷新钩子，播放侧状态变化时复用 */
 let refreshNowPlaying: (() => void) | null = null;
+
+/** 页面可见性监听是否已挂载，回到前台时用原生状态校正渲染层 */
+let visibilityBound = false;
 
 /**
  * 把未知异常整理成可匹配的错误文本
@@ -309,6 +315,94 @@ const toPlayerStatus = (native: NativePlayerStatus): PlayerStatus => ({
   speed: currentSpeed,
   isFinished: native.state === "stopped",
 });
+
+/**
+ * 用原生快照校正渲染层状态，必要时补发被丢失的曲尾事件
+ *
+ * 后台期间渲染层可能被系统冻结或丢弃，错过曲尾、停止或错误推送；
+ * 回到前台先对齐原生真值，避免出现"界面显示还在播、实际已停"的假状态，
+ * 并把冻结期间漏掉的曲尾补成 ended，让队列推进逻辑照常接上
+ */
+const resyncFromNative = async (): Promise<void> => {
+  let native: NativePlayerStatus;
+  try {
+    native = await playerPlugin.getStatus();
+  } catch (error) {
+    console.warn("[android:player] 回到前台读取原生状态失败", error);
+    return;
+  }
+  if (!native || currentState === "loading") return;
+  // 原生装载单曲时把 load token 当作当前曲标识，token 未变就还停在同一首，只能对齐状态
+  if (isStale(native.token)) return;
+  // 冻结期间可能已在原生侧前进一格，此时当前曲标识变成队列里的另一首，要先补齐切歌再对齐状态；
+  // 队列里查不到的标识（load token、已删曲目）不是前进，按同一首处理，否则会把缓存清空
+  const advancedIndex = native.currentMediaId
+    ? queue.value.findIndex((item) => item.id === native.currentMediaId)
+    : -1;
+  if (advancedIndex >= 0 && currentMeta?.id && native.currentMediaId !== currentMeta.id) {
+    handleNativeAdvance({ mediaId: native.currentMediaId ?? "", reason: "auto" });
+    return;
+  }
+  const missedEnding = native.state === "stopped" && currentState === "playing" && lastDuration > 0;
+  applyStatus(native);
+  emit({ type: "status", data: toPlayerStatus(native), terminal: missedEnding });
+  if (missedEnding) {
+    endStreaming();
+    emit({ type: "ended", generation: toGeneration(native.token) });
+  }
+};
+
+/**
+ * 监听页面可见性变化，回到前台时与原生对齐一次
+ */
+const watchVisibilityResync = (): void => {
+  if (visibilityBound) return;
+  visibilityBound = true;
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) return;
+    void resyncFromNative();
+  });
+};
+
+/**
+ * 原生在曲尾自行前进后，把适配器缓存与渲染层状态对齐
+ *
+ * 冻结期间曲尾推进由原生代跑一格，这里只改状态、不再装载：
+ * 原生已经在播新的一首，任何 load 都会把它切断
+ * @param payload - 原生回传的曲目标识与前进原因
+ */
+const handleNativeAdvance = (payload: { mediaId: string; reason?: string }): void => {
+  generation += 1;
+  activeToken = payload.mediaId;
+  const index = queue.value.findIndex((item) => item.id === payload.mediaId);
+  const track = index >= 0 ? queue.value[index] : null;
+  currentMeta = track;
+  currentSource = null;
+  currentTrackMeta = null;
+  currentCoverPath = null;
+  currentState = "playing";
+  lastPosition = 0;
+  lastDuration = Math.round(track?.duration ?? 0);
+  queueIndex = index;
+  liked = false;
+  if (payload.reason !== "repeat") endStreaming();
+  emit({
+    type: "status",
+    data: {
+      state: "playing",
+      position: 0,
+      duration: lastDuration,
+      volume: currentVolume,
+      speed: currentSpeed,
+      isFinished: false,
+    },
+  });
+  emit({
+    type: "trackAdvanced",
+    data: { mediaId: payload.mediaId, repeat: payload.reason === "repeat" },
+  });
+  void armNativeNextItem();
+};
 
 /**
  * 读取本地缓存的音源元数据，未缓存时按需提取一次
@@ -525,6 +619,11 @@ const bindNativeEvents = (): void => {
     const factory = payload ? COMMAND_EVENTS[payload.type] : undefined;
     if (factory) emit(factory());
   });
+
+  onPlayerEvent<{ mediaId?: string; reason?: string }>("trackAdvanced", (payload) => {
+    if (!payload?.mediaId) return;
+    handleNativeAdvance({ mediaId: payload.mediaId, reason: payload.reason });
+  });
 };
 
 /**
@@ -540,6 +639,8 @@ const loadSource = async (
   if (options.refreshAt !== undefined && options.refreshAt <= Date.now()) {
     return { success: false, error: ErrorCode.MEDIA_URL_EXPIRED };
   }
+  // 首次装载时才装队列联动：平台 API 创建时 Pinia 还没激活
+  installNativeNextItemWatchers();
   endStreaming();
   generation += 1;
   const token = String(generation);
@@ -679,6 +780,7 @@ const applyEqualizer = async (): Promise<IpcResponse> => {
  */
 export const createPlayerApi = (): PlayerApi => {
   bindNativeEvents();
+  watchVisibilityResync();
 
   return {
     /**
@@ -818,6 +920,54 @@ export const createPlayerApi = (): PlayerApi => {
       }
     },
 
+    adoptNativeSession: async (): Promise<PlayerStatus | null> => {
+      let native: NativePlayerStatus;
+      try {
+        native = await playerPlugin.getStatus();
+      } catch (error) {
+        console.warn("[android:player] 读取原生会话失败", error);
+        return null;
+      }
+      // 原生没有装载音源说明没有可接管的会话，按常规冷启动重新装载
+      if (!native || native.duration <= 0) return null;
+      if (native.state !== "playing" && native.state !== "paused") return null;
+      // 界面重建期间原生可能已推进到队列里的下一首，先补齐切歌再对齐状态
+      const advancedIndex = native.currentMediaId
+        ? queue.value.findIndex((item) => item.id === native.currentMediaId)
+        : -1;
+      if (advancedIndex >= 0 && currentMeta?.id !== native.currentMediaId) {
+        handleNativeAdvance({ mediaId: native.currentMediaId ?? "", reason: "auto" });
+      }
+      applyStatus(native);
+      void armNativeNextItem();
+      return toPlayerStatus(native);
+    },
+
+    /**
+     * 界面重建后按曲目重新读一次详情
+     *
+     * 内嵌歌词与同名歌词文件都挂在 TrackDetail 上，而它不跨会话保存；
+     * 只在接管/重建路径调用，切歌路径不会走这里
+     * @param track - 当前曲目
+     * @returns 曲目详情，远程曲目或读取失败时返回 null
+     */
+    readTrackDetail: async (track: Track): Promise<TrackDetail | null> => {
+      // 远程/流媒体的 path 是占位符，读不出本地歌词，交给渲染层走在线匹配
+      if (!track.path || !isLocalSource(track.path)) return null;
+      try {
+        const meta = await playerPlugin.extractMetadata({ url: track.path });
+        const externalLyrics = await findSidecarLyricFiles(track.path);
+        return {
+          quality: resolveQuality(meta, track, null),
+          externalLyrics,
+          ...(meta?.lyrics ? { embeddedLyric: meta.lyrics } : {}),
+        };
+      } catch (error) {
+        console.warn("[android:player] 重建时读取曲目详情失败", error);
+        return null;
+      }
+    },
+
     getStreamInfo: async (): Promise<IpcResponse<AudioStreamInfo>> => {
       const meta = await ensureTrackMeta();
       const sourceSampleRate = meta?.sampleRate ?? currentLoadResult?.sampleRate ?? 0;
@@ -856,7 +1006,18 @@ export const createPlayerApi = (): PlayerApi => {
 
     setFadeDuration: async (ms): Promise<IpcResponse> => {
       fadeDurationMs = Math.max(0, Math.round(ms));
-      return { success: true };
+      try {
+        // 原生侧自己按这个时长做淡入淡出，IPC 只是镜像一份给 getFadeDuration 读取
+        await playerPlugin.setFadeDuration({ duration: fadeDurationMs });
+        return { success: true };
+      } catch (error) {
+        // 只报一次：设置页每次失焦都会重下发，重复刷屏没有意义
+        if (!fadeDurationWarned) {
+          fadeDurationWarned = true;
+          console.warn("[android:player] 同步淡入淡出时长失败", error);
+        }
+        return { success: false, error: classifyNativeError(describeError(error)) };
+      }
     },
 
     getFadeDuration: async (): Promise<IpcResponse<number>> => ({

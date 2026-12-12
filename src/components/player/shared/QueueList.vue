@@ -1,0 +1,216 @@
+<script setup lang="ts">
+import type { Track } from "@shared/types/player";
+import type { SVirtualListExposed } from "@/components/ui/SVirtualList.vue";
+import { useQueuePanel } from "@/composables/useQueuePanel";
+import { useDragSort } from "@/composables/useDragSort";
+import * as player from "@/core/player";
+
+withDefaults(
+  defineProps<{
+    /** 抽屉模式：放大触摸目标并收窄行内边距 */
+    compact?: boolean;
+  }>(),
+  { compact: false },
+);
+
+defineEmits<{ close: [] }>();
+
+/** 列表行高，与行内 py-1 + h-16 之和保持一致 */
+const LIST_ITEM_HEIGHT = 72;
+/** 列表上下内边距，拖拽计算目标位置时需要扣除 */
+const LIST_PADDING = 32;
+
+const { t } = useI18n();
+const listRef = shallowRef<SVirtualListExposed | null>(null);
+const {
+  statusStore,
+  queue,
+  queueLength,
+  formatArtists,
+  playAt,
+  removeAt,
+  clearConfirmOpen,
+  clearAll,
+  scrollToCurrent,
+} = useQueuePanel({ listRef });
+
+/** 长按整行进入拖拽排序，触摸设备上不与列表滚动冲突 */
+const {
+  isDragging,
+  draggedIndex,
+  dropIndicator,
+  dragLabelData,
+  dragLabelPosition,
+  handlePointerDown,
+} = useDragSort({
+  virtualListRef: listRef,
+  itemCount: queueLength,
+  onReorder: (from, to) => player.moveInQueue(from, to),
+  paddingTop: LIST_PADDING,
+  triggerMode: "longpress",
+});
+</script>
+
+<template>
+  <div class="flex flex-col h-full min-h-0 text-cover">
+    <div
+      class="shrink-0 flex items-start justify-between gap-4 pl-1 pb-4"
+      :class="compact ? 'pr-3' : 'pr-20'"
+    >
+      <div class="flex flex-col min-w-0 pl-2.5">
+        <h2 class="m-0 text-2xl font-semibold leading-tight truncate">
+          {{ t("playlist.title") }}
+        </h2>
+        <span class="text-sm text-cover/55 mt-1">
+          {{ t("common.totalSongs", { count: queueLength }) }}
+        </span>
+      </div>
+      <div class="shrink-0 flex items-center gap-3">
+        <SButton
+          type="cover"
+          variant="secondary"
+          round
+          :size="compact ? 44 : 40"
+          :disabled="queueLength === 0"
+          @click="scrollToCurrent"
+        >
+          <template #icon><IconLucideLocate /></template>
+        </SButton>
+        <SButton
+          type="cover"
+          variant="secondary"
+          round
+          :size="compact ? 44 : 40"
+          :disabled="queueLength === 0"
+          @click="clearConfirmOpen = true"
+        >
+          <template #icon><IconLucideTrash2 /></template>
+        </SButton>
+        <SButton
+          type="cover"
+          variant="secondary"
+          round
+          :size="compact ? 44 : 40"
+          @click="$emit('close')"
+        >
+          <template #icon><IconLucideX /></template>
+        </SButton>
+      </div>
+    </div>
+    <!-- 列表 -->
+    <div
+      v-if="queueLength > 0"
+      class="flex-1 min-h-0"
+      :class="{ 'cursor-grabbing select-none': isDragging }"
+      :style="{
+        maskImage:
+          'linear-gradient(180deg, transparent 0px, #000 32px, #000 calc(100% - 32px), transparent 100%)',
+      }"
+    >
+      <SVirtualList
+        ref="listRef"
+        :items="queue"
+        :item-height="LIST_ITEM_HEIGHT"
+        :padding-top="LIST_PADDING"
+        :padding-bottom="LIST_PADDING"
+        item-fixed
+        cover
+        height="100%"
+        :default-scroll-index="Math.max(0, statusStore.playIndex)"
+        :get-item-key="(item: Track) => item.id"
+      >
+        <template #default="{ item, index }: { item: Track; index: number }">
+          <div class="relative pl-1 py-1" :class="compact ? 'pr-3' : 'pr-20'">
+            <div
+              v-if="isDragging && dropIndicator.index === index"
+              :class="[
+                'absolute left-4 right-4 h-0.5 rounded-full z-10 pointer-events-none bg-cover',
+                dropIndicator.position === 'top' ? 'top-0' : 'bottom-0',
+              ]"
+            />
+            <div
+              class="group relative flex items-center gap-3 px-2.5 h-16 rounded-xl cursor-pointer transition-[background-color,opacity] duration-150"
+              :class="[
+                index === statusStore.playIndex
+                  ? 'bg-cover/14 text-cover'
+                  : 'hover:bg-cover/8 active:bg-cover/12',
+                isDragging && draggedIndex === index ? 'opacity-30' : 'opacity-100',
+              ]"
+              @click="playAt(index)"
+              @mousedown="handlePointerDown($event, index, item.title)"
+              @touchstart.passive="handlePointerDown($event, index, item.title)"
+            >
+              <!-- 当前播放：左侧 indicator -->
+              <span
+                v-if="index === statusStore.playIndex"
+                class="absolute left-0 top-3 bottom-3 w-0.5 rounded-full bg-cover"
+              />
+              <SImg :src="item.cover" class="size-12 rounded-lg shrink-0" />
+              <div class="flex-1 min-w-0">
+                <div class="text-base truncate font-medium leading-snug">{{ item.title }}</div>
+                <div
+                  class="text-sm truncate leading-snug mt-0.5"
+                  :class="index === statusStore.playIndex ? 'text-cover/70' : 'text-cover/55'"
+                >
+                  {{ formatArtists(item.artists) }}
+                </div>
+              </div>
+              <!-- 触摸设备没有 hover，删除入口常驻 -->
+              <SButton
+                type="cover"
+                variant="ghost"
+                circle
+                :size="compact ? 44 : 'tiny'"
+                :class="compact ? 'text-cover/50' : 'opacity-0 group-hover:opacity-100'"
+                @click.stop="removeAt(index)"
+              >
+                <template #icon><IconLucideX /></template>
+              </SButton>
+            </div>
+          </div>
+        </template>
+      </SVirtualList>
+    </div>
+    <!-- 空 -->
+    <div v-else class="flex-1 flex items-center justify-center text-cover/35">
+      <div class="text-center">
+        <IconLucideListMusic class="size-10 mx-auto mb-2 opacity-40" />
+        <div class="text-sm">{{ t("playlist.empty") }}</div>
+      </div>
+    </div>
+
+    <!-- 清空确认 -->
+    <SDialog v-model:open="clearConfirmOpen" :title="t('playlist.clearConfirmTitle')">
+      {{ t("playlist.clearConfirmContent") }}
+      <template #footer="{ close }">
+        <SButton variant="secondary" @click="close">
+          {{ t("common.cancel") }}
+        </SButton>
+        <SButton type="error" variant="secondary" @click="clearAll">
+          {{ t("common.confirm") }}
+        </SButton>
+      </template>
+    </SDialog>
+
+    <!-- 拖拽标签 -->
+    <Teleport to="body">
+      <Transition
+        enter-active-class="transition-opacity duration-150"
+        enter-from-class="opacity-0"
+        leave-active-class="transition-opacity duration-200"
+        leave-to-class="opacity-0"
+      >
+        <div
+          v-if="isDragging && dragLabelData"
+          class="fixed z-9999 pointer-events-none max-w-60 truncate px-4 py-2 rounded-full text-sm font-medium shadow-lg bg-surface-bright text-on-surface"
+          :style="{
+            top: `${dragLabelPosition.top + 12}px`,
+            left: `${dragLabelPosition.left + 12}px`,
+          }"
+        >
+          {{ dragLabelData.name }}
+        </div>
+      </Transition>
+    </Teleport>
+  </div>
+</template>

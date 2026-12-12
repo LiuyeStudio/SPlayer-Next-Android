@@ -25,8 +25,10 @@ const props = withDefaults(
     showQueue?: boolean;
     /** 追加在「更多」菜单末尾的入口 */
     extraItems?: DropdownMenuItem[];
+    /** 是否把按钮摊平到调用方容器：根元素用 display:contents，按钮直接成为调用方 flex 的子项 */
+    spread?: boolean;
   }>(),
-  { cover: false, compact: false, showQueue: true, extraItems: () => [] },
+  { cover: false, compact: false, showQueue: true, extraItems: () => [], spread: false },
 );
 
 const emit = defineEmits<{
@@ -101,7 +103,8 @@ const onMoreMenuSelect = (key: string): void => {
 </script>
 
 <template>
-  <div class="flex items-center" :class="compact ? 'gap-0.5' : 'gap-1'">
+  <!-- spread 时根元素不生成盒子，按钮交给调用方的 space-between 统一均分 -->
+  <div :class="spread ? 'contents' : ['flex items-center', compact ? 'gap-0.5' : 'gap-1']">
     <!-- 在线音质 -->
     <div v-if="!compact && settings.appearance.showQualitySwitch" class="contents lt-md:hidden">
       <QualityControl :cover="cover" />
@@ -180,14 +183,15 @@ const onMoreMenuSelect = (key: string): void => {
     >
       <template #icon><IconLucideListMusic /></template>
     </SButton>
-    <!-- 常规播放列表气泡 -->
+    <!-- 常规播放列表气泡，内容与全屏播放页的队列列表共用同一个组件 -->
     <div v-else-if="showQueue" class="contents lt-xs:hidden">
       <SPopover
         v-model:open="status.outerQueueOpen"
         trigger="click"
         side="top"
         :side-offset="12"
-        content-class="!p-0 w-72 h-[min(60vh,520px)] overflow-hidden"
+        cover
+        content-class="!p-0 w-[min(22rem,calc(100vw-2rem))] h-[min(60vh,520px)] overflow-hidden"
       >
         <template #trigger>
           <SButton
@@ -200,7 +204,7 @@ const onMoreMenuSelect = (key: string): void => {
             <template #icon><IconLucideListMusic /></template>
           </SButton>
         </template>
-        <QueuePopover @close="status.outerQueueOpen = false" />
+        <QueueList compact @close="status.outerQueueOpen = false" />
       </SPopover>
     </div>
     <SDropdownMenu
@@ -211,7 +215,14 @@ const onMoreMenuSelect = (key: string): void => {
       @select="onMoreMenuSelect"
     >
       <template #trigger>
-        <SButton :type="buttonType" variant="ghost" circle :size="buttonSize" :class="mutedClass">
+        <SButton
+          data-toolbar-more
+          :type="buttonType"
+          variant="ghost"
+          circle
+          :size="buttonSize"
+          :class="mutedClass"
+        >
           <template #icon><IconLucideMoreVertical /></template>
         </SButton>
       </template>

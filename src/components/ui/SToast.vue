@@ -1,11 +1,65 @@
 <script setup lang="ts">
-import { useToast, setMaxToasts, type ToastType } from "@/composables/useToast";
+import { useStatusStore } from "@/stores/status";
+import { resolveToastBottom } from "@/utils/toastPlacement";
+import { useToastAnchors } from "@/composables/useToastAnchor";
+import { useToast, setMaxToasts, type ToastItem, type ToastType } from "@/composables/useToast";
 
 const props = withDefaults(defineProps<{ max?: number }>(), { max: 5 });
 
 setMaxToasts(props.max);
 
 const { toasts, remove } = useToast();
+
+const status = useStatusStore();
+const anchors = useToastAnchors();
+
+/**
+ * 全部提示共用同一处定位：列表页让开底部播放条，全屏播放页让开进度条
+ */
+const bottom = computed(() =>
+  resolveToastBottom({
+    bar: anchors.bar,
+    progress: status.isPlayerExpanded ? anchors.progress : null,
+  }),
+);
+
+/**
+ * 展开/收起全屏播放页时底边会从播放条高度跳到进度条高度，
+ * 这段过渡会让提示条跟着全屏面板一起滑动，所以在切换瞬间临时关掉
+ */
+const suppressBottomTransition = ref(false);
+let releaseFrame = 0;
+
+watch(
+  () => status.isPlayerExpanded,
+  () => {
+    suppressBottomTransition.value = true;
+    cancelAnimationFrame(releaseFrame);
+    // 隔两帧再放开，确保新位置已经按无过渡写入
+    releaseFrame = requestAnimationFrame(() => {
+      releaseFrame = requestAnimationFrame(() => {
+        suppressBottomTransition.value = false;
+      });
+    });
+  },
+);
+
+onBeforeUnmount(() => cancelAnimationFrame(releaseFrame));
+
+/** 位置瞬变时用内联 transition 覆盖类上的 bottom 过渡，避免工具类互相抢占 */
+const containerStyle = computed(() => ({
+  bottom: `${bottom.value}px`,
+  transition: suppressBottomTransition.value ? "none" : undefined,
+}));
+
+/**
+ * 执行 toast 上的操作并关闭提示，避免用户重复点击
+ * @param item - 带操作的 toast
+ */
+const handleAction = (item: ToastItem): void => {
+  item.action?.onClick();
+  remove(item.id);
+};
 
 /** 图标色 */
 const iconStyles: Record<ToastType, string> = {
@@ -32,7 +86,8 @@ const onBeforeLeave = (el: Element): void => {
 <template>
   <Teleport to="body">
     <div
-      class="fixed bottom-24 inset-x-0 z-999 flex flex-col items-center gap-2 pointer-events-none"
+      class="fixed inset-x-0 z-999 flex flex-col items-center gap-2 pointer-events-none transition-[bottom] duration-250 ease-out motion-reduce:transition-none"
+      :style="containerStyle"
     >
       <TransitionGroup
         enter-active-class="transition-[opacity,transform] duration-250 ease-[cubic-bezier(0.4,0,0.2,1)]"
@@ -85,6 +140,13 @@ const onBeforeLeave = (el: Element): void => {
             </template>
           </template>
           <span>{{ item.message }}</span>
+          <button
+            v-if="item.action"
+            class="shrink-0 p-0 border-none bg-transparent text-xs font-medium text-primary hover:text-primary/70 cursor-pointer transition-colors duration-200"
+            @click="handleAction(item)"
+          >
+            {{ item.action.label }}
+          </button>
           <button
             v-if="item.closable"
             class="shrink-0 p-0 border-none bg-transparent opacity-40 hover:opacity-100 cursor-pointer text-current leading-0 transition-opacity duration-200"

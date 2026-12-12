@@ -25,9 +25,24 @@ import {
   type ResolvedLyric,
 } from "@/services/lyric/resolve";
 import { consumePreloadedLyric } from "@/services/lyric/preload";
+import { trackIdentity } from "@/utils/track/identity";
 
 /** 竞态 token */
 let currentToken = 0;
+
+/** 本轮加载目标曲目的身份，用于丢弃换曲后才返回的结果 */
+let currentIdentity = "";
+
+/**
+ * 请求结果是否仍属于发起时的曲目
+ *
+ * 只比 token 不够：原生推进等换曲路径替换 track 后未必会重新发起加载，
+ * 上一首迟到的歌词仍会拿着最新的 token 通过校验并覆盖当前曲
+ * @param token - 发起请求时取得的竞态 token
+ * @returns 结果是否可用于当前曲目
+ */
+const isCurrent = (token: number): boolean =>
+  token === currentToken && trackIdentity(useMediaStore().track) === currentIdentity;
 
 /**
  * 从外部歌词列表中选出最优格式的索引
@@ -79,7 +94,7 @@ const readLocal = async (
  * @param input - 歌词内容
  */
 const commit = (token: number, source: LyricData, input: LyricInput | null): void => {
-  if (token !== currentToken) return;
+  if (!isCurrent(token)) return;
   useMediaStore().setLyric(source, input);
 };
 
@@ -106,7 +121,7 @@ const commitAndHasParsed = (
   input: LyricInput,
 ): boolean => {
   commit(token, source, input);
-  if (token !== currentToken) return false;
+  if (!isCurrent(token)) return false;
   return useMediaStore().parsedLyric.length > 0;
 };
 
@@ -117,9 +132,16 @@ const commitResolvedAndHasParsed = (token: number, resolved: ResolvedLyric): boo
 /** 偏好切换前展示的歌词，新结果到来前仍留在屏幕上避免闪白 */
 let staleLyric: LyricData = null;
 
-/** 当前展示歌词的格式，偏好切换前的旧歌词不参与比较 */
+/**
+ * 当前展示歌词的格式，偏好切换前的旧歌词与上一首残留的歌词都不参与比较
+ *
+ * 上一首的歌词若参与比较，新曲更优格式的歌词会被判成降级直接丢弃，屏幕上就只剩旧歌词
+ * @returns 可比较的歌词格式，没有可比较的歌词时为 null
+ */
 const shownLyricFormat = (): LyricFormat | null => {
-  const active = useMediaStore().activeLyric;
+  const media = useMediaStore();
+  if (!media.lyricMatchesTrack) return null;
+  const active = media.activeLyric;
   return active && active !== staleLyric ? active.format : null;
 };
 
@@ -137,7 +159,7 @@ const commitIfBetter = (
   source: NonNullable<LyricData>,
   input: LyricInput,
 ): boolean => {
-  if (token !== currentToken) return false;
+  if (!isCurrent(token)) return false;
   const media = useMediaStore();
   const currentFormat = shownLyricFormat();
   if (currentFormat && !isBetterFormat(source.format, currentFormat)) {
@@ -172,7 +194,7 @@ let ttmlTriggeredToken = -1;
 const applyTTMLOverlay = (token: number, track: Track, baseline: LyricBaseline | null): void => {
   resolveTTMLOverlay(track, baseline)
     .then((ttml) => {
-      if (token !== currentToken || !ttml) return;
+      if (!isCurrent(token) || !ttml) return;
       commitIfBetter(token, ttml.source, ttml.input);
     })
     .catch((err) => {
@@ -203,7 +225,7 @@ const applyLocalTTMLOverlay = (token: number, track: Track): void => {
  * @param baseline - 当前展示的主歌词
  */
 const tryApplyTTMLOverlay = (token: number, track: Track, baseline: LyricBaseline): void => {
-  if (token !== currentToken || ttmlTriggeredToken === token) return;
+  if (!isCurrent(token) || ttmlTriggeredToken === token) return;
   ttmlTriggeredToken = token;
   applyTTMLOverlay(token, track, baseline);
 };
@@ -243,7 +265,9 @@ const applyOnline = (
 ): void => {
   const media = useMediaStore();
   const current = media.activeLyric;
+  // 上一首同平台同格式的歌词留在屏幕上时不算已提交，否则新曲的歌词连提交机会都没有
   const alreadyCommitted =
+    media.lyricMatchesTrack &&
     current?.source === "online" &&
     current.platform === online.source.platform &&
     current.format === online.source.format;
@@ -290,7 +314,7 @@ const applyOnline = (
  */
 const tryUserLyric = async (token: number, track: Track): Promise<boolean> => {
   const resolved = await resolveUserLyric(track);
-  if (token !== currentToken) return false;
+  if (!isCurrent(token)) return false;
   return resolved ? commitResolvedAndHasParsed(token, resolved) : false;
 };
 
@@ -303,7 +327,7 @@ const tryUserLyric = async (token: number, track: Track): Promise<boolean> => {
 const tryPluginFallback = async (token: number, track: Track): Promise<boolean> => {
   if (isPluginLyricPreferred()) return false;
   const resolved = await resolvePluginLyric(track);
-  if (token !== currentToken) return false;
+  if (!isCurrent(token)) return false;
   return resolved ? commitResolvedAndHasParsed(token, resolved) : false;
 };
 
@@ -324,7 +348,7 @@ const withPluginPrefer = async (
     return;
   }
   const pluginTask = resolvePluginLyric(track).then((plugin) => {
-    if (plugin && token === currentToken) {
+    if (plugin && isCurrent(token)) {
       commitIfBetter(token, plugin.source, plugin.input);
     }
   });
@@ -346,12 +370,12 @@ const loadStreamingLyric = (
   withPluginPrefer(token, track, async () => {
     const resolved = await resolveStreamingByPreference(track, {
       onCandidate: (lyric) => commitCandidate(token, track, lyric),
-      shouldContinue: () => token === currentToken,
+      shouldContinue: () => isCurrent(token),
     });
-    if (token !== currentToken) return;
+    if (!isCurrent(token)) return;
     const embeddedFallback = embeddedLyricFromDetail(detail);
     if (resolved) commitCandidate(token, track, resolved);
-    if (token !== currentToken || useMediaStore().parsedLyric.length > 0) return;
+    if (!isCurrent(token) || useMediaStore().parsedLyric.length > 0) return;
     if (await tryPluginFallback(token, track)) return;
     if (embeddedFallback) {
       commitIfBetter(token, embeddedFallback.source, { content: embeddedFallback.content });
@@ -369,18 +393,25 @@ const loadPlatformLyric = (token: number, track: Track): Promise<void> =>
   withPluginPrefer(token, track, async () => {
     const online = await resolveOnlineByPreference(track, {
       onCandidate: (lyric) => commitCandidate(token, track, lyric),
-      shouldContinue: () => token === currentToken,
+      shouldContinue: () => isCurrent(token),
     });
-    if (token !== currentToken) return;
+    if (!isCurrent(token)) return;
     if (online) applyOnline(token, track, online, null);
     else if (useMediaStore().parsedLyric.length === 0 && !(await tryPluginFallback(token, track))) {
       commit(token, null, null);
     }
   });
 
-/** 开启新一轮加载周期 */
+/**
+ * 开启新一轮加载周期
+ *
+ * 同时锁存本轮目标曲目的身份并丢掉上一首的偏好切换基线，换曲后到达的旧结果一律作废
+ * @returns 新一轮的竞态 token
+ */
 export const beginLoad = (): number => {
   currentToken++;
+  currentIdentity = trackIdentity(useMediaStore().track);
+  staleLyric = null;
   useMediaStore().resetLyricState();
   return currentToken;
 };
@@ -411,10 +442,10 @@ export const loadForTrack = async (detail: TrackDetail | null): Promise<void> =>
     if (preloaded.hit) commitCandidate(token, track, preloaded.lyric);
     // 手动选择和本地歌词库最高优先
     if (await tryUserLyric(token, track)) return;
-    if (token !== currentToken) return;
+    if (!isCurrent(token)) return;
     if (track.source === "plugin") {
       const plugin = await resolvePluginLyric(track);
-      if (token !== currentToken) return;
+      if (!isCurrent(token)) return;
       if (plugin) commitIfBetter(token, plugin.source, plugin.input);
       else if (media.parsedLyric.length === 0) commit(token, null, null);
       return;
@@ -431,7 +462,7 @@ export const loadForTrack = async (detail: TrackDetail | null): Promise<void> =>
     }
     // 本地文件
     const local = detail ? await readLocal(detail) : null;
-    if (token !== currentToken) return;
+    if (!isCurrent(token)) return;
     // 本地立即显示
     if (local) commitLocal(token, local);
     // 本地文件存在但解析后空
@@ -444,9 +475,9 @@ export const loadForTrack = async (detail: TrackDetail | null): Promise<void> =>
       const online = await resolveOnlineByPreference(track, {
         local: hasUsableLocal ? localToResolved(local) : null,
         onCandidate: (lyric) => commitCandidate(token, track, lyric),
-        shouldContinue: () => token === currentToken,
+        shouldContinue: () => isCurrent(token),
       });
-      if (token !== currentToken) return;
+      if (!isCurrent(token)) return;
       // 在线匹配后再查一次手动选择和本地歌词库
       if (online && (await tryUserLyric(token, track))) return;
       if (online) {
@@ -474,13 +505,15 @@ const refreshPreference = async (): Promise<void> => {
   const media = useMediaStore();
   const track = media.track;
   if (!track) return;
+  // 偏好刷新不清空歌词，身份按刷新发起时的曲目锁存，换曲前的旧结果仍会被丢弃
+  currentIdentity = trackIdentity(track);
   staleLyric = media.activeLyric;
   // 手动选择和本地歌词库最高优先
   if (await tryUserLyric(token, track)) return;
-  if (token !== currentToken) return;
+  if (!isCurrent(token)) return;
   if (track.source === "plugin") {
     const plugin = await resolvePluginLyric(track);
-    if (token !== currentToken) return;
+    if (!isCurrent(token)) return;
     if (plugin) commitIfBetter(token, plugin.source, plugin.input);
     else commit(token, null, null);
     return;
@@ -497,7 +530,7 @@ const refreshPreference = async (): Promise<void> => {
   // 本地歌曲
   const detail = media.detail;
   const local = detail ? await readLocal(detail) : null;
-  if (token !== currentToken) return;
+  if (!isCurrent(token)) return;
   const showingOnline = media.activeLyric?.source === "online";
 
   await withPluginPrefer(token, track, async () => {
@@ -505,9 +538,9 @@ const refreshPreference = async (): Promise<void> => {
     const online = await resolveOnlineByPreference(track, {
       local: local && localToResolved(local),
       onCandidate: (lyric) => commitCandidate(token, track, lyric),
-      shouldContinue: () => token === currentToken,
+      shouldContinue: () => isCurrent(token),
     });
-    if (token !== currentToken) return;
+    if (!isCurrent(token)) return;
     if (online) {
       applyOnline(token, track, online, local);
       return;

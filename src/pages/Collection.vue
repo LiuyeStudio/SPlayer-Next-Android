@@ -9,6 +9,7 @@ import { useCopyText } from "@/composables/useCopyText";
 import { useCollectionSubscribe } from "@/composables/collection/useCollectionSubscribe";
 import { usePlaylistManage } from "@/composables/collection/usePlaylistManage";
 import SongList from "@/components/list/SongList.vue";
+import { useBatchToggle } from "@/composables/useBatchToggle";
 import { formatTime } from "@/utils/time";
 import { coverTransitionActive, getCoverPreview } from "@/services/coverTransition";
 import * as player from "@/core/player";
@@ -181,7 +182,6 @@ const moreMenuItems = computed<DropdownMenuItem[]>(() => {
   const isOnline = source !== "local" && source !== "streaming";
   const isLocal = source === "local";
   const list: DropdownMenuItem[] = [
-    { key: "batchManage", label: t("songList.batch.manage"), icon: IconLucideListChecks },
     { key: "edit", label: editLabel.value, icon: IconLucidePencil, show: manage.canManage.value },
     {
       key: "delete",
@@ -218,11 +218,11 @@ const moreMenuItems = computed<DropdownMenuItem[]>(() => {
   return list;
 });
 
+/** 顶栏批量管理按钮：进入 / 退出多选 */
+const { batchActive, toggleBatch } = useBatchToggle(songListRef);
+
 const handleMoreMenu = (key: string) => {
   switch (key) {
-    case "batchManage":
-      songListRef.value?.enterBatch();
-      break;
     case "edit":
       manage.openEdit();
       break;
@@ -253,133 +253,138 @@ onBeforeUnmount(() => {
     <!-- 头部信息 -->
     <div v-if="header" class="shrink-0 px-5 pb-2 lt-compact:px-4">
       <div
-        class="flex mt-2 transition-[gap,margin] duration-300"
-        :class="collapsed ? 'gap-3' : 'gap-5'"
+        class="flex flex-col mt-2 transition-[gap,margin] duration-300"
+        :class="collapsed ? 'gap-3' : 'gap-5 lt-compact:gap-3'"
       >
-        <!-- 封面 -->
-        <DetailCover
-          :src="coverSource"
-          :fallback="preview?.cover"
-          :alt="header.title"
-          data-cover-hero
-          class="rounded-xl shrink-0 transition-[width,height] duration-300"
-          :class="collapsed ? 'size-20' : 'size-40 lt-compact:size-28'"
-        />
-        <!-- 信息 -->
-        <div class="flex-1 flex flex-col min-w-0">
-          <div
-            class="flex flex-col transition-[gap] duration-300"
-            :class="collapsed ? 'gap-0.5' : 'gap-2'"
-          >
-            <div class="flex min-w-0 items-center gap-3">
-              <h1
-                class="min-w-0 flex-1 font-bold text-on-surface truncate lh-normal transition-[font-size,line-height] duration-300"
-                :class="collapsed ? 'text-xl' : 'text-3xl lt-compact:text-xl'"
-              >
-                {{ header.title }}
-              </h1>
-              <div
-                class="flex shrink-0 items-center gap-1 text-primary"
-                :aria-label="`${scopeLabel} · ${typeLabel}`"
-              >
-                <STooltip :content="scopeLabel">
-                  <span class="inline-flex size-6 cursor-default items-center justify-center">
-                    <IconLucideHardDrive v-if="source === 'local'" class="size-4" />
-                    <IconLucideGlobe2 v-else class="size-4" />
-                  </span>
-                </STooltip>
-                <SDivider vertical />
-                <STooltip :content="typeLabel">
-                  <span
-                    class="inline-flex size-6 cursor-default items-center justify-center text-primary/65"
-                  >
-                    <IconLucideDisc3 v-if="type === 'album'" class="size-4" />
-                    <IconLucideListMusic v-else-if="type === 'playlist'" class="size-4" />
-                    <IconLucideRadio v-else-if="type === 'radio'" class="size-4" />
-                    <IconLucideCloud v-else class="size-4" />
-                  </span>
-                </STooltip>
-              </div>
-            </div>
+        <div
+          class="flex transition-[gap] duration-300"
+          :class="collapsed ? 'gap-3' : 'gap-5 lt-compact:gap-3'"
+        >
+          <!-- 封面 -->
+          <DetailCover
+            :src="coverSource"
+            :fallback="preview?.cover"
+            :alt="header.title"
+            data-cover-hero
+            class="rounded-xl shrink-0 transition-[width,height] duration-300"
+            :class="collapsed ? 'size-20' : 'size-40 lt-compact:size-28'"
+          />
+          <!-- 信息 -->
+          <div class="flex-1 flex flex-col min-w-0">
             <div
-              class="grid transition-[grid-template-rows,opacity] duration-300"
-              :class="collapsed ? 'grid-rows-[0fr] opacity-0' : 'grid-rows-[1fr] opacity-100'"
+              class="flex flex-col transition-[gap] duration-300"
+              :class="collapsed ? 'gap-0.5' : 'gap-2'"
             >
-              <div class="overflow-hidden flex flex-col gap-2">
-                <!-- 简介 -->
-                <SButton
-                  v-if="collection?.description"
-                  variant="text"
-                  size="auto"
-                  block
-                  class="group max-w-full overflow-hidden text-left text-sm"
-                  :aria-label="t('collection.viewIntroduction')"
-                  @click="descriptionOpen = true"
+              <div class="flex min-w-0 items-center gap-3">
+                <h1
+                  class="min-w-0 flex-1 font-bold text-on-surface truncate lh-normal transition-[font-size,line-height] duration-300"
+                  :class="collapsed ? 'text-xl' : 'text-3xl lt-compact:text-xl'"
                 >
-                  <span
-                    class="min-w-0 truncate text-on-surface-variant/70 transition-colors duration-200 group-hover:text-on-surface-variant group-focus-visible:text-on-surface-variant"
-                  >
-                    {{ collection.description }}
-                  </span>
-                </SButton>
-                <p v-else class="text-sm text-on-surface-variant/70 truncate">
-                  {{ t(collection ? "collection.noDescription" : "common.loading") }}
-                </p>
+                  {{ header.title }}
+                </h1>
                 <div
-                  class="flex items-center gap-3 text-sm leading-none text-on-surface-variant/50"
+                  class="flex shrink-0 items-center gap-1 text-primary"
+                  :aria-label="`${scopeLabel} · ${typeLabel}`"
                 >
-                  <span v-if="creatorText" class="flex items-center gap-1 min-w-0">
-                    <IconLucideUser class="shrink-0" />
-                    <span class="truncate">{{ creatorText }}</span>
-                  </span>
-                  <span class="flex items-center gap-1 shrink-0">
-                    <IconLucideListMusic class="shrink-0" />
-                    {{
-                      t("common.totalSongs", {
-                        count: collection?.tracks.length ?? preview?.trackCount ?? 0,
-                      })
-                    }}
-                  </span>
-                  <span v-if="totalDuration" class="flex items-center gap-1 shrink-0">
-                    <IconLucideHourglass class="shrink-0" />
-                    {{ t("collection.totalDuration", { time: totalDuration }) }}
-                  </span>
-                  <span v-if="updateTimeText" class="flex items-center gap-1 shrink-0">
-                    <IconLucideCalendar class="shrink-0" />
-                    {{ updateTimeText }}
-                  </span>
+                  <STooltip :content="scopeLabel">
+                    <span class="inline-flex size-6 cursor-default items-center justify-center">
+                      <IconLucideHardDrive v-if="source === 'local'" class="size-4" />
+                      <IconLucideGlobe2 v-else class="size-4" />
+                    </span>
+                  </STooltip>
+                  <SDivider vertical />
+                  <STooltip :content="typeLabel">
+                    <span
+                      class="inline-flex size-6 cursor-default items-center justify-center text-primary/65"
+                    >
+                      <IconLucideDisc3 v-if="type === 'album'" class="size-4" />
+                      <IconLucideListMusic v-else-if="type === 'playlist'" class="size-4" />
+                      <IconLucideRadio v-else-if="type === 'radio'" class="size-4" />
+                      <IconLucideCloud v-else class="size-4" />
+                    </span>
+                  </STooltip>
+                </div>
+              </div>
+              <div
+                class="grid transition-[grid-template-rows,opacity] duration-300"
+                :class="collapsed ? 'grid-rows-[0fr] opacity-0' : 'grid-rows-[1fr] opacity-100'"
+              >
+                <div class="overflow-hidden flex flex-col gap-2">
+                  <!-- 简介 -->
+                  <SButton
+                    v-if="collection?.description"
+                    variant="text"
+                    size="auto"
+                    block
+                    class="group max-w-full overflow-hidden text-left text-sm"
+                    :aria-label="t('collection.viewIntroduction')"
+                    @click="descriptionOpen = true"
+                  >
+                    <span
+                      class="min-w-0 truncate text-on-surface-variant/70 transition-colors duration-200 group-hover:text-on-surface-variant group-focus-visible:text-on-surface-variant"
+                    >
+                      {{ collection.description }}
+                    </span>
+                  </SButton>
+                  <p v-else class="text-sm text-on-surface-variant/70 truncate">
+                    {{ t(collection ? "collection.noDescription" : "common.loading") }}
+                  </p>
+                  <div
+                    class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm leading-tight text-on-surface-variant/50"
+                  >
+                    <span v-if="creatorText" class="flex min-w-0 max-w-full items-center gap-1">
+                      <IconLucideUser class="shrink-0" />
+                      <span class="truncate">{{ creatorText }}</span>
+                    </span>
+                    <span class="flex items-center gap-1 whitespace-nowrap">
+                      <IconLucideListMusic class="shrink-0" />
+                      {{
+                        t("common.totalSongs", {
+                          count: collection?.tracks.length ?? preview?.trackCount ?? 0,
+                        })
+                      }}
+                    </span>
+                    <span v-if="totalDuration" class="flex items-center gap-1 whitespace-nowrap">
+                      <IconLucideHourglass class="shrink-0" />
+                      {{ t("collection.totalDuration", { time: totalDuration }) }}
+                    </span>
+                    <span v-if="updateTimeText" class="flex items-center gap-1 whitespace-nowrap">
+                      <IconLucideCalendar class="shrink-0" />
+                      {{ updateTimeText }}
+                    </span>
+                  </div>
                 </div>
               </div>
             </div>
           </div>
-          <!-- 操作栏 -->
-          <div
-            class="mt-auto flex items-center justify-between gap-4 lt-compact:flex-wrap lt-compact:gap-2"
-          >
-            <div class="flex items-center gap-3 lt-compact:gap-2">
-              <SButton
-                type="primary"
-                variant="secondary"
-                round
-                :disabled="!collection?.tracks.length"
-                @click="handlePlayAll"
-              >
-                <template #icon>
-                  <IconLucidePlay />
-                </template>
-                <span class="lt-compact:sr-only">{{ t("common.playAll") }}</span>
-              </SButton>
-              <SButton
-                v-if="subscribe.available.value"
-                variant="secondary"
-                round
-                :disabled="subscribe.busy.value"
-                @click="subscribe.toggle"
-              >
-                <template #icon>
-                  <IconMaterialSymbolsFavoriteRounded v-if="subscribe.isSubscribed.value" />
-                  <IconMaterialSymbolsFavoriteOutlineRounded v-else />
-                </template>
+        </div>
+        <!-- 操作栏：窄屏落在封面图下方单独一行 -->
+        <div class="flex items-center justify-between gap-4 lt-compact:gap-2">
+          <div class="flex items-center gap-3 lt-compact:gap-2">
+            <SButton
+              type="primary"
+              variant="secondary"
+              round
+              :disabled="!collection?.tracks.length"
+              @click="handlePlayAll"
+            >
+              <template #icon>
+                <IconLucidePlay />
+              </template>
+              <span class="lt-compact:sr-only">{{ t("common.playAll") }}</span>
+            </SButton>
+            <SButton
+              v-if="subscribe.available.value"
+              variant="secondary"
+              round
+              :disabled="subscribe.busy.value"
+              @click="subscribe.toggle"
+            >
+              <template #icon>
+                <IconMaterialSymbolsFavoriteRounded v-if="subscribe.isSubscribed.value" />
+                <IconMaterialSymbolsFavoriteOutlineRounded v-else />
+              </template>
+              <span class="lt-compact:sr-only">
                 {{
                   t(
                     subscribe.isSubscribed.value
@@ -387,35 +392,53 @@ onBeforeUnmount(() => {
                       : "collection.subscribe",
                   )
                 }}
-              </SButton>
-              <SDropdownMenu
-                v-if="collection && moreMenuItems.length > 0"
-                :items="moreMenuItems"
-                align="start"
-                @select="handleMoreMenu"
-              >
-                <template #trigger>
-                  <SButton variant="secondary" circle>
-                    <template #icon>
-                      <IconLucideEllipsis />
-                    </template>
-                  </SButton>
-                </template>
-              </SDropdownMenu>
-            </div>
-            <SInput
-              v-model="searchQuery"
-              :placeholder="t('common.search')"
-              clearable
-              round
-              class="w-40 focus-within:w-56 lt-compact:w-32 lt-compact:focus-within:w-40"
-              data-search-input
+              </span>
+            </SButton>
+            <SButton
+              v-if="collection"
+              data-batch-toggle
+              variant="secondary"
+              circle
+              :type="batchActive ? 'primary' : 'default'"
+              :aria-pressed="batchActive"
+              :disabled="!collection?.tracks.length"
+              :title="batchActive ? t('songList.batch.exitSelection') : t('songList.batch.manage')"
+              :aria-label="
+                batchActive ? t('songList.batch.exitSelection') : t('songList.batch.manage')
+              "
+              @click="toggleBatch"
             >
-              <template #prefix>
-                <IconLucideSearch class="size-4 text-on-surface-variant/40 shrink-0" />
+              <template #icon>
+                <IconLucideListChecks />
               </template>
-            </SInput>
+            </SButton>
+            <SDropdownMenu
+              v-if="collection && moreMenuItems.length > 0"
+              :items="moreMenuItems"
+              align="start"
+              @select="handleMoreMenu"
+            >
+              <template #trigger>
+                <SButton variant="secondary" circle>
+                  <template #icon>
+                    <IconLucideEllipsis />
+                  </template>
+                </SButton>
+              </template>
+            </SDropdownMenu>
           </div>
+          <SInput
+            v-model="searchQuery"
+            :placeholder="t('common.search')"
+            clearable
+            round
+            class="w-40 focus-within:w-56 lt-compact:w-0 lt-compact:min-w-0 lt-compact:flex-1 lt-compact:max-w-40"
+            data-search-input
+          >
+            <template #prefix>
+              <IconLucideSearch class="size-4 text-on-surface-variant/40 shrink-0" />
+            </template>
+          </SInput>
         </div>
       </div>
     </div>

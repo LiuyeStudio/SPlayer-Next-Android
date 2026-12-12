@@ -11,10 +11,12 @@ const SOURCE_ALIASES: Record<string, string> = {
   qs: "QS",
   sd: "SD",
   joox: "JX",
-  netease: "NCM",
+  netease: "WY",
   qq: "QQ",
   qqmusic: "QM",
   kugou: "KG",
+  kuwo: "KW",
+  migu: "MG",
 };
 
 /** 别名来源，内置平台优先，其次音源 key，再次展示名 */

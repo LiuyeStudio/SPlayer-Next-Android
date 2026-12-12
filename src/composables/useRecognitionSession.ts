@@ -9,13 +9,17 @@ import type {
   RecognitionEvent,
   RecognitionErrorCode,
   RecognitionPhase,
-  RecognitionSource,
 } from "@shared/types/recognition";
 import {
   captureMicrophone,
   waitCapture,
   type MicrophoneCaptureHandle,
 } from "@/services/recognition/microphoneCapture";
+import {
+  defaultRecognitionSource,
+  listRecognitionSources,
+  type RecognitionSource,
+} from "@/services/recognition/sources";
 import * as player from "@/core/player";
 import { useStatusStore } from "@/stores/status";
 
@@ -49,8 +53,10 @@ export const useRecognitionSession = () => {
   const candidates = ref<RecognitionCandidate[]>([]);
   /** error 阶段的错误信息 */
   const error = ref<RecognitionError | null>(null);
-  /** 本次会话的采集来源 */
-  const source = ref<RecognitionSource>("system");
+  /** 当前可选的采集音源 */
+  const sources = ref<RecognitionSource[]>([]);
+  /** 本次会话的采集音源 */
+  const source = ref<RecognitionSource>(defaultRecognitionSource());
 
   let unsubscribe: (() => void) | null = null;
   let abort = new AbortController();
@@ -86,8 +92,33 @@ export const useRecognitionSession = () => {
     }
   };
 
-  /** 原生采集不可用时，通过渲染进程麦克风识曲 */
-  const captureInRenderer = async (): Promise<void> => {
+  /**
+   * 枚举可用音源并修正当前选中项
+   * @param supportedValue - 原生采集能力，为 false 时系统声音这条路必然失败
+   */
+  const loadSources = async (supportedValue: boolean | null): Promise<void> => {
+    let list: RecognitionSource[] = [];
+    try {
+      list = await listRecognitionSources();
+    } catch {
+      list = [];
+    }
+    if (supportedValue === false) list = list.filter((item) => item.kind === "microphone");
+    const fallback = list[0];
+    if (!fallback) return;
+    sources.value = list;
+    // 设备热插拔后原选中项可能消失，退回同类型的第一个
+    source.value =
+      list.find((item) => item.id === source.value.id) ??
+      list.find((item) => item.kind === source.value.kind) ??
+      fallback;
+  };
+
+  /**
+   * 原生采集不可用时，通过渲染进程麦克风识曲
+   * @param deviceId - 指定的输入设备 id
+   */
+  const captureInRenderer = async (deviceId?: string): Promise<void> => {
     abort = new AbortController();
     const signal = abort.signal;
     let handle: MicrophoneCaptureHandle | undefined;
@@ -97,9 +128,13 @@ export const useRecognitionSession = () => {
       shouldResume = true;
     }
     try {
-      handle = await captureMicrophone((lvl) => {
-        level.value = lvl;
-      }, signal);
+      handle = await captureMicrophone(
+        (lvl) => {
+          level.value = lvl;
+        },
+        signal,
+        deviceId,
+      );
       if (signal.aborted) return;
       await waitCapture(DEFAULT_DURATION_MS, signal);
       const pcm = await handle.stop();
@@ -116,17 +151,21 @@ export const useRecognitionSession = () => {
 
   /**
    * 开始一次识别
-   * @param input - 采集来源（原生不可用的平台仅支持 microphone）
+   * @param input - 采集音源，缺省用当前选中项
    */
-  const start = async (input: RecognitionSource): Promise<void> => {
+  const start = async (input: RecognitionSource = source.value): Promise<void> => {
     if (supported.value === null) return;
     reset();
     source.value = input;
     phase.value = "capturing";
     if (supported.value) {
-      await window.api.recognition.start({ source: input, durationMs: DEFAULT_DURATION_MS });
-    } else if (input === "microphone") {
-      await captureInRenderer();
+      await window.api.recognition.start({
+        source: input.kind,
+        deviceId: input.deviceId,
+        durationMs: DEFAULT_DURATION_MS,
+      });
+    } else if (input.kind === "microphone") {
+      await captureInRenderer(input.deviceId);
     } else {
       error.value = { code: "unsupported", message: "当前平台不支持采集系统声音" };
       phase.value = "error";
@@ -146,9 +185,9 @@ export const useRecognitionSession = () => {
 
   /** 会话开始时调用 */
   onMounted(() => {
-    void window.api.recognition.isSupported().then((value) => {
+    void window.api.recognition.isSupported().then(async (value) => {
       supported.value = value;
-      if (!value) source.value = "microphone";
+      await loadSources(value);
     });
     unsubscribe = window.api.recognition.onEvent(handleEvent);
   });
@@ -164,6 +203,7 @@ export const useRecognitionSession = () => {
     level,
     candidates,
     error,
+    sources,
     source,
     start,
     stop,

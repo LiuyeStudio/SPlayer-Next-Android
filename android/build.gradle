@@ -22,6 +22,11 @@ allprojects {
         google()
         mavenCentral()
     }
+
+    // 发行构建会解析 capacitor-android 的传递依赖，懒人镜像里只有 1.2.0，统一到可用版本
+    configurations.all {
+        resolutionStrategy.force 'androidx.concurrent:concurrent-futures:1.2.0'
+    }
 }
 
 task clean(type: Delete) {

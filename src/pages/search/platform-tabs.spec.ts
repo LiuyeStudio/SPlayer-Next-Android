@@ -13,7 +13,7 @@ import {
 
 const neteaseTab: BuiltinPlatformTab = {
   key: "netease",
-  label: "NCM",
+  label: "WY",
   title: "网易云音乐",
   platform: "netease",
 };
@@ -86,20 +86,36 @@ describe("音源平台分组", () => {
       usablePlatforms: ALL_PLATFORMS,
     });
 
+    // kw 只声明了取址，不参与平台聚合，内置平台全部被可搜索的插件平台顶替
     expect(tabs.map((tab) => tab.key)).toEqual([
       "platform:netease",
-      "plugin:kw",
       "platform:qqmusic",
       "platform:kugou",
     ]);
-    expect(tabs.map((tab) => tab.label)).toEqual(["WY", "KW", "TX", "KG"]);
-    // kw 没有官方同名平台，只能靠插件自身的 musicSearch，这里只声明了取址
-    expect(tabs.map((tab) => tab.usable)).toEqual([true, false, true, true]);
-    expect(tabs[1].reason).toBe("unsupported");
+    expect(tabs.map((tab) => tab.label)).toEqual(["WY", "TX", "KG"]);
+    expect(tabs.map((tab) => tab.usable)).toEqual([true, true, true]);
     expect(tabs[0].title).toBe("网易云音乐 · 幻音音源 (p1/wy)");
   });
 
-  it("同一平台的 wy / WY / netease 合并成一个 tab，不会出现重复选项", () => {
+  it("只实现取址的音源不再占位，搜索直接回退内置平台", () => {
+    const tabs = buildPlatformTabs({
+      builtin: [neteaseTab, kugouTab],
+      plugins: [
+        readyPlugin("p1", "杰翔聚合音源", {
+          wy: source("网易云音乐", ["musicUrl"]),
+          kg: source("酷狗音乐", ["musicUrl"]),
+        }),
+      ],
+      onlineAvailable: true,
+      usablePlatforms: ALL_PLATFORMS,
+    });
+
+    expect(tabs.map((tab) => tab.key)).toEqual(["netease", "kugou"]);
+    expect(tabs.every((tab) => tab.usable)).toBe(true);
+    expect(tabs.every((tab) => tab.entries === undefined)).toBe(true);
+  });
+
+  it("同一平台的 wy / WY 合并成一个 tab，只声明取址的写法不参与聚合", () => {
     const tabs = buildPlatformTabs({
       builtin: [neteaseTab],
       plugins: [
@@ -115,10 +131,8 @@ describe("音源平台分组", () => {
 
     expect(tabs).toHaveLength(1);
     expect(tabs[0].key).toBe(pluginTabKey("wy"));
-    expect(tabs[0].entries?.map((entry) => entry.source)).toEqual(["wy", "WY", "netease"]);
-    expect(tabs[0].title).toBe(
-      "网易云音乐 · 幻音音源 (p1/wy) / 网易云音乐 · 念心音源 (p2/WY) / 网易云音乐 · 念心音源 (p2/netease)",
-    );
+    expect(tabs[0].entries?.map((entry) => entry.source)).toEqual(["wy", "WY"]);
+    expect(tabs[0].title).toBe("网易云音乐 · 幻音音源 (p1/wy) / 网易云音乐 · 念心音源 (p2/WY)");
   });
 
   it("平台覆盖判断只看能出结果的音源，未就绪插件不会隐藏内置平台", () => {
@@ -142,7 +156,19 @@ describe("音源平台分组", () => {
 });
 
 describe("非搜索型音源", () => {
-  it("只实现取址的 wy 音源退回官方同名平台", () => {
+  it("只有声明了搜索的音源才进平台列表", () => {
+    const entries = collectPluginEntries([
+      readyPlugin("p1", "杰翔聚合音源", {
+        wy: source("网易云音乐", ["musicUrl"]),
+        kw: source("酷我音乐", ["musicSearch", "musicUrl"]),
+      }),
+    ]);
+
+    expect(entries.map((entry) => entry.source)).toEqual(["kw"]);
+    expect(entries[0].searchable).toBe(true);
+  });
+
+  it("只实现取址的 wy 音源整组隐藏，留给内置网易云处理", () => {
     const tabs = buildPlatformTabs({
       builtin: [neteaseTab],
       plugins: [readyPlugin("p1", "六音音源", { wy: source("网易云音乐", ["musicUrl"]) })],
@@ -150,18 +176,15 @@ describe("非搜索型音源", () => {
       usablePlatforms: ["netease"],
     });
 
-    expect(tabs).toHaveLength(1);
+    expect(tabs.map((tab) => tab.key)).toEqual(["netease"]);
     expect(tabs[0].usable).toBe(true);
     expect(tabs[0].reason).toBeUndefined();
-    expect(
-      planPluginSearch(tabs[0].entries ?? [], {
-        onlineAvailable: true,
-        usablePlatforms: ["netease"],
-      }),
-    ).toEqual({ platform: "netease", targets: [] });
+    expect(planPluginSearch([], { onlineAvailable: true, usablePlatforms: ["netease"] })).toEqual({
+      targets: [],
+    });
   });
 
-  it("没有官方平台可兜底的音源标记为当前版本不可搜索", () => {
+  it("没有官方平台可兜底的取址音源也不会留下不可用的平台", () => {
     const tabs = buildPlatformTabs({
       builtin: [neteaseTab],
       plugins: [readyPlugin("p1", "六音音源", { tx: source("QQ 音乐", ["musicUrl"]) })],
@@ -169,9 +192,8 @@ describe("非搜索型音源", () => {
       usablePlatforms: ["netease"],
     });
 
-    expect(tabs.map((tab) => tab.key)).toEqual(["netease", "platform:qqmusic"]);
-    expect(tabs[1].usable).toBe(false);
-    expect(tabs[1].reason).toBe("unsupported");
+    expect(tabs.map((tab) => tab.key)).toEqual(["netease"]);
+    expect(tabs[0].usable).toBe(true);
   });
 
   it("插件声明搜索能力时只走插件，不再扇出官方接口", () => {
@@ -210,7 +232,10 @@ describe("别名唯一性", () => {
   it("与内置平台简写冲突时改用插件名首字母", () => {
     const tabs = buildPlatformTabs({
       builtin: [kugouTab],
-      plugins: [readyPlugin("p1", "念心音源", { kg: source("酷狗音乐", ["musicUrl"]) })],
+      plugins: [
+        { ...readyPlugin("p1", "念心音源", {}), enabled: false, status: { state: "disabled" } },
+      ],
+      knownSources: { p1: { kg: source("酷狗音乐", ["musicSearch"]) } },
       onlineAvailable: false,
       usablePlatforms: [],
     });
@@ -234,7 +259,7 @@ describe("别名唯一性", () => {
       usablePlatforms: [],
     });
 
-    expect(tabs.map((tab) => tab.label)).toEqual(["NCM", "MG", "MG2"]);
+    expect(tabs.map((tab) => tab.label)).toEqual(["WY", "MG", "MG2"]);
     expect(new Set(tabs.map((tab) => tab.label)).size).toBe(tabs.length);
   });
 

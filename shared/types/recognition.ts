@@ -52,6 +52,8 @@ export interface RecognitionEvent {
 /** 启动识别会话的配置 */
 export interface RecognitionConfig {
   source: RecognitionSource;
+  /** 指定的麦克风设备 id，缺省时用系统默认输入 */
+  deviceId?: string;
   /** 最大采集时长（毫秒） */
   durationMs: number;
 }

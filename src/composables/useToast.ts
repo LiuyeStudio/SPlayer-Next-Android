@@ -2,6 +2,13 @@ import type { Component } from "vue";
 
 export type ToastType = "default" | "info" | "success" | "warning" | "error" | "loading";
 
+export interface ToastAction {
+  /** 操作按钮文案 */
+  label: string;
+  /** 点击后的动作 */
+  onClick: () => void;
+}
+
 export interface ToastOptions {
   /** 持续时长（毫秒），0 表示不自动关闭，默认 3000 */
   duration?: number;
@@ -9,6 +16,8 @@ export interface ToastOptions {
   closable?: boolean;
   /** 自定义图标组件，传 false 隐藏图标 */
   icon?: Component | false;
+  /** 附加操作，例如更新提示里的前往下载 */
+  action?: ToastAction;
 }
 
 export interface ToastInstance {
@@ -24,6 +33,7 @@ export interface ToastItem {
   message: string;
   closable: boolean;
   icon: Component | false | undefined;
+  action?: ToastAction;
 }
 
 /** 最大同时显示数量，由组件注册时设置 */
@@ -57,12 +67,12 @@ const remove = (id: number): void => {
  * @returns toast 实例
  */
 const push = (type: ToastType, message: string, options?: ToastOptions): ToastInstance => {
-  const { duration = 3000, closable = false, icon } = options ?? {};
+  const { duration = 3000, closable = false, icon, action } = options ?? {};
   while (toasts.length >= maxToasts) {
     remove(toasts[0].id);
   }
   const id = nextId++;
-  toasts.push({ id, type, message, closable, icon });
+  toasts.push({ id, type, message, closable, icon, action });
   if (duration > 0) {
     timers.set(
       id,

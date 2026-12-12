@@ -62,6 +62,9 @@ export const defaultSystemConfig: SystemConfig = {
     locked: false,
     useCSSDrag: false,
     opacity: 1,
+    // 0 表示不限制：老用户升级后浮窗尺寸与行为完全不变
+    maxWidth: 0,
+    maxHeight: 0,
   },
   dynamicIsland: {
     scale: 1,
@@ -117,7 +120,7 @@ export const defaultSystemConfig: SystemConfig = {
   download: {
     enabled: false,
     dir: null,
-    quality: "lossless",
+    quality: "",
     usePlaybackForDownload: false,
     fileTemplate: "{artist} - {title}",
     folderScheme: "none",

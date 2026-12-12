@@ -51,6 +51,12 @@ const bindOverlayEvents = (): void => {
     const patch: Partial<DesktopLyricSettings> = { locked };
     for (const listener of configListeners) listener(patch as DesktopLyricSettings);
   });
+  onLyricOverlayEvent<{ vertical: boolean }>("orientationChanged", ({ vertical }) => {
+    const orientation: DesktopLyricOrientation = vertical ? "vertical" : "horizontal";
+    void window.api.config.set("desktopLyric.orientation", orientation);
+    const patch: Partial<DesktopLyricSettings> = { orientation };
+    for (const listener of configListeners) listener(patch as DesktopLyricSettings);
+  });
   onLyricOverlayEvent("closed", () => setOverlayOpen(false));
 };
 
@@ -69,21 +75,31 @@ export const showDesktopLyricOverlay = async (): Promise<OverlayShowResult> => {
     setOverlayOpen(true);
     return result;
   }
+  // 失败时把开关拨回真实状态，避免开关停在「已开启」而屏幕上根本没有浮窗
+  setOverlayOpen(false);
   if (result.error === "overlay-permission") {
     pendingEnable = true;
     toast.warning(i18n.global.t("settings.desktopLyricOverlay.permissionRequired"));
     await lyricOverlayPlugin.requestPermission().catch(() => {});
+  } else if (result.error === "window-rejected") {
+    // 权限齐全但系统仍拒绝加入窗口（厂商 ROM 常见），原生侧会打 addView 失败原因
+    console.warn("[desktop-lyric] 系统拒绝显示悬浮窗", result);
+    toast.warning(i18n.global.t("settings.desktopLyricOverlay.windowRejected"));
   }
   return result;
 };
 
 /**
  * 切换浮窗开关
+ *
+ * 以原生窗口的真实状态决定开还是关：WebView 与原生一旦脱节（重载、权限被回收），
+ * 用渲染层缓存的开关状态判断会让开关点了没有反应
  * @returns 切换后的显示状态
  */
 export const toggleDesktopLyric = async (): Promise<boolean> => {
   bindOverlayEvents();
-  if (overlayOpen) {
+  const { showing } = await lyricOverlayPlugin.isShowing();
+  if (showing) {
     await lyricOverlayPlugin.hide();
     setOverlayOpen(false);
     return false;

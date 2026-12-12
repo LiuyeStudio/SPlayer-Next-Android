@@ -809,17 +809,3 @@ export const createApisApi = (): Window["api"]["apis"] => createOnlineApisApi();
  * @returns 恒为不支持结果的 API
  */
 export const createLastfmApi = () => stubApi<Window["api"]["lastfm"]>("lastfm");
-
-/**
- * 创建评论占位实现
- * @returns 恒为不支持结果的 API
- */
-export const createCommentsApi = () => stubApi<Window["api"]["comments"]>("comments");
-
-/**
- * 创建听歌识曲占位实现
- *
- * 识别依赖桌面端的系统音频回环采集，Android 侧留空
- * @returns 恒为不支持结果的 API
- */
-export const createRecognitionApi = () => stubApi<Window["api"]["recognition"]>("recognition");

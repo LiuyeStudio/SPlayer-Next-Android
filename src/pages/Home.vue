@@ -9,11 +9,13 @@ import { useContinueListening } from "@/composables/home/useContinueListening";
 import { useQuickActions } from "@/composables/home/useQuickActions";
 import { useHomeDiscover } from "@/composables/home/useHomeDiscover";
 import { useFloatingPlayerBar } from "@/composables/useFloatingPlayerBar";
+import { useUserStore } from "@/stores/user";
 import { navigateToPlaylist, navigateToArtist, navigateToAlbum } from "@/utils/navigate";
 import * as player from "@/core/player";
 
 const { t } = useI18n();
 const { isFloatingBar } = useFloatingPlayerBar();
+const user = useUserStore();
 
 /** 头部 */
 const { greetingTitle, greetingSub, headerStats, load: loadHeader } = useHomeHeader();
@@ -28,6 +30,23 @@ const {
 } = useDailyRecommend();
 /** 快捷入口 */
 const { quickActions } = useQuickActions();
+
+/** 未登录时隐藏只服务登录态内容的快捷入口 */
+const visibleQuickActions = computed(() =>
+  user.isLoggedIn
+    ? quickActions.value
+    : quickActions.value.filter((action) => !action.requiresLogin),
+);
+
+/** 快捷入口列数随可见卡片数自适应，避免单张卡片只占一行四分之一宽 */
+const quickActionGridClass = computed(() => {
+  const count = visibleQuickActions.value.length;
+  if (count <= 1) return "grid-cols-1";
+  if (count === 2) return "grid-cols-2";
+  if (count === 3) return "grid-cols-3 lt-compact:grid-cols-1";
+  return "grid-cols-4 lt-compact:grid-cols-2";
+});
+
 /** 继续聆听 / 反复聆听 */
 const {
   items: continueItems,
@@ -161,9 +180,9 @@ const openAlbum = (item: CoverItem): void => {
         </div>
       </SCard>
       <!-- 快捷入口 -->
-      <section class="grid grid-cols-4 gap-3 lt-compact:grid-cols-2">
+      <section class="grid gap-3" :class="quickActionGridClass">
         <SCard
-          v-for="action in quickActions"
+          v-for="action in visibleQuickActions"
           :key="action.title"
           radius="xl"
           hoverable

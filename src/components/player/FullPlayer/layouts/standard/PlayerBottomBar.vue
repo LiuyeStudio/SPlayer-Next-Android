@@ -9,6 +9,7 @@ import { useDownload, buildDownloadQualityItems } from "@/composables/useDownloa
 import { usePlaylistPicker } from "@/composables/usePlaylistPicker";
 import { useTimeFormat } from "@/composables/useTimeFormat";
 import { useProgressLyric } from "@/composables/useProgressLyric";
+import { useToastAnchor } from "@/composables/useToastAnchor";
 import * as player from "@/core/player";
 import { setPlayerExpanded } from "@/services/playerTransition";
 import { useFullPlayer } from "../../context";
@@ -62,10 +63,15 @@ const {
 const showComments = (): void => {
   if (displayTrack.value) status.showComments(displayTrack.value);
 };
+
+/** 底栏上沿交给全局提示，桌面播放页的提示与移动端一样落在进度条上方 */
+const barAnchorRef = shallowRef<HTMLElement | null>(null);
+useToastAnchor(barAnchorRef, "progress");
 </script>
 
 <template>
   <div
+    ref="barAnchorRef"
     data-player-layout="bottom-bar"
     class="absolute bottom-0 inset-x-0 h-[calc(5rem_+_env(safe-area-inset-bottom))] pb-[env(safe-area-inset-bottom)] z-10 flex items-center gap-4 px-4 transition-opacity duration-400"
     :class="immersive ? 'opacity-0 pointer-events-none' : 'opacity-100'"

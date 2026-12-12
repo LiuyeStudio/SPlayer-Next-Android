@@ -47,6 +47,12 @@ const isVisible = computed(() => props.item.visible?.() ?? true);
 const descriptionText = computed(() =>
   t(props.item.descriptionKey ?? `settings.${props.item.key}.description`),
 );
+
+// 颜色控件自带色块 + 十六进制输入，最小宽度约 12.5rem，塞不进窄屏固定的 8rem 控件列，
+// 固定列宽会把整个控件向左顶出列外压住副标题，因此按内容撑开列宽（不超过整行宽度）
+const controlColumnClass = computed(() =>
+  props.item.type === "color" ? "w-auto max-w-full" : "w-50 lt-md:w-32",
+);
 </script>
 
 <template>
@@ -70,12 +76,15 @@ const descriptionText = computed(() =>
             {{ item.tag.text }}
           </STag>
         </div>
-        <div v-if="!item.hideDescription" class="text-sm text-on-surface-variant/70 mt-0.5">
+        <div
+          v-if="!item.hideDescription"
+          class="text-sm text-on-surface-variant/70 mt-0.5 break-words"
+        >
           {{ descriptionText }}
         </div>
       </div>
 
-      <div class="shrink-0 w-50 lt-md:w-32 flex justify-end">
+      <div class="shrink-0 flex justify-end" :class="controlColumnClass">
         <SSwitch
           v-if="item.type === 'switch'"
           :model-value="model"
@@ -104,7 +113,9 @@ const descriptionText = computed(() =>
           show-popover
           @change="applyChange($event)"
         >
-          <template #popover="{ value }">{{ value }}</template>
+          <template #popover="{ value }">
+            {{ item.unit ? `${value} ${item.unit}` : value }}
+          </template>
         </SSlider>
         <SColor
           v-else-if="item.type === 'color'"

@@ -162,15 +162,25 @@ watch(activeTab, async (next, prev) => {
     height="min(720px, 84vh)"
     destroy-on-close
   >
+    <template #header-actions>
+      <SButton
+        variant="ghost"
+        circle
+        size="small"
+        :loading="loading"
+        :title="t('comments.refresh')"
+        :aria-label="t('comments.refresh')"
+        @click="refresh"
+      >
+        <template #icon><IconLucideRefreshCw /></template>
+      </SButton>
+    </template>
     <div class="flex h-full min-h-0 flex-col gap-3 px-5 pb-4">
       <div class="flex shrink-0 items-center gap-3">
         <div class="min-w-0 flex-1">
           <STabs v-model="activeTab" :tabs="tabs" type="bar" size="medium" />
         </div>
-        <SButton variant="ghost" circle size="small" :loading="loading" @click="refresh">
-          <template #icon><IconLucideRefreshCw /></template>
-        </SButton>
-        <div class="w-28 shrink-0">
+        <div v-if="sourceOptions.length > 1" class="w-28 shrink-0">
           <SSelect
             v-model="sourceId"
             :options="sourceOptions"

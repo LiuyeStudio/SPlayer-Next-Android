@@ -334,6 +334,19 @@ const isDenseRow = computed(() => isCompact.value || isCompactList.value);
 /** 歌曲行高度 */
 const rowHeight = computed(() => (isDenseRow.value ? 64 : 88));
 
+/** 行外层水平内缩，表头与歌曲行共用，保证勾选框与序号列落在同一条左边界 */
+const ROW_INSET = "px-3 lt-compact:px-1";
+
+/**
+ * 行内层水平内缩
+ * 表头必须与当前行样式取同一套值，否则窄屏下勾选框列会整体错位
+ */
+const rowPaddingClass = computed(() =>
+  isDenseRow.value
+    ? "pl-3 pr-4 lt-compact:pl-2 lt-compact:pr-2"
+    : "pl-3 pr-6 lt-compact:pl-2 lt-compact:pr-3",
+);
+
 /** 软键盘遮挡高度：窄屏搜索后避免最后一行被键盘盖住 */
 const { inset: keyboardInset } = useKeyboardInset();
 
@@ -408,7 +421,7 @@ const trackRowClass = (item: Track): string[] => {
 
   if (isDenseRow.value) {
     return [
-      "group flex items-center gap-3 pl-3 pr-4 lt-compact:pl-2 lt-compact:pr-2 h-16 rounded-lg cursor-pointer transition-colors duration-150",
+      `group flex items-center gap-3 ${rowPaddingClass.value} h-16 rounded-lg cursor-pointer transition-colors duration-150`,
       batch.active.value
         ? selected
           ? "bg-primary/10"
@@ -420,7 +433,7 @@ const trackRowClass = (item: Track): string[] => {
   }
 
   return [
-    "group flex items-center gap-3 pl-3 pr-6 lt-compact:pl-2 lt-compact:pr-3 h-19 rounded-xl cursor-pointer border-2 border-solid transition-[background-color,border-color] duration-200",
+    `group flex items-center gap-3 ${rowPaddingClass.value} h-19 rounded-xl cursor-pointer border-2 border-solid transition-[background-color,border-color] duration-200`,
     batch.active.value
       ? selected
         ? "bg-primary/10 border-primary/30"
@@ -566,6 +579,10 @@ onActivated(batch.exit);
 defineExpose({
   /** 进入批量管理模式 */
   enterBatch: batch.enter,
+  /** 退出批量管理模式 */
+  exitBatch: batch.exit,
+  /** 当前是否处于批量管理模式 */
+  batchActive: batch.active,
 });
 </script>
 
@@ -615,180 +632,218 @@ defineExpose({
           <slot name="topInfo" />
           <!-- 补偿滚动条占据的边缘 -->
           <div class="pr-1.5">
-            <!-- 批量模式 -->
-            <div
-              v-if="batch.active.value"
-              class="flex items-center gap-2 pl-3 pr-3 mx-3 h-10 text-sm"
-            >
-              <div v-if="showIndex" class="w-8 shrink-0 flex items-center justify-center">
-                <SCheckbox
-                  :checked="batch.isAllSelected.value"
-                  :indeterminate="batch.isPartial.value"
-                  size="small"
-                  @update:checked="batch.toggleSelectAll"
-                  @click.stop
-                />
-              </div>
-              <span class="text-on-surface-variant tabular-nums shrink-0">
-                {{ t("songList.batch.selected", { count: batch.selectedCount.value }) }}
-              </span>
-              <SDivider vertical />
-              <SButton
-                variant="ghost"
-                size="small"
-                :disabled="batch.selectedCount.value === 0"
-                @click="batch.invertSelection"
+            <!-- 表头与歌曲行共用外层内缩，勾选框列才能和每行勾选框对齐 -->
+            <div :class="ROW_INSET">
+              <!-- 批量模式：仅图标，窄屏时操作按钮横向滚动，计数与退出常驻 -->
+              <div
+                v-if="batch.active.value"
+                :class="[rowPaddingClass, 'flex items-center gap-1 h-10 text-sm']"
               >
-                <template #icon><IconLucideArrowLeftRight class="size-3.5" /></template>
-                <span>{{ t("songList.batch.invert") }}</span>
-              </SButton>
-              <SButton
-                variant="ghost"
-                size="small"
-                :disabled="batch.selectedCount.value === 0"
-                @click="batch.addToQueue"
-              >
-                <template #icon><IconLucideListEnd class="size-3.5" /></template>
-                <span>{{ t("songList.batch.addToQueue") }}</span>
-              </SButton>
-              <SButton
-                v-if="source !== 'local' && source !== 'plugin' && settings.system.download.enabled"
-                variant="ghost"
-                size="small"
-                :disabled="batch.selectedCount.value === 0"
-                @click="batch.batchDownload"
-              >
-                <template #icon><IconLucideDownload class="size-3.5" /></template>
-                <span>{{ t("songList.batch.download") }}</span>
-              </SButton>
-              <SButton
-                v-if="source === 'local' || source === 'netease'"
-                variant="ghost"
-                size="small"
-                :disabled="batch.selectedCount.value === 0"
-                @click="openPicker(batch.selectedItems.value)"
-              >
-                <template #icon><IconLucideListPlus class="size-3.5" /></template>
-                <span>{{ t("collection.addTo", { type: t("collection.playlist") }) }}</span>
-              </SButton>
-              <SButton
-                v-if="batch.canRemove.value"
-                variant="ghost"
-                size="small"
-                :disabled="batch.selectedCount.value === 0"
-                @click="batch.batchRemove"
-              >
-                <template #icon><IconLucideListMinus class="size-3.5" /></template>
-                <span>
-                  {{ t("collection.removeFrom", { type: batch.collectionTypeLabel.value }) }}
-                </span>
-              </SButton>
-              <SButton
-                v-if="batch.canRemoveFromCloud.value"
-                type="error"
-                variant="ghost"
-                size="small"
-                :disabled="batch.selectedCount.value === 0"
-                @click="batch.batchRemoveFromCloud"
-              >
-                <template #icon><IconLucideCloudOff class="size-3.5" /></template>
-                <span>{{ t("cloud.removeAction") }}</span>
-              </SButton>
-              <SButton
-                v-if="source === 'local'"
-                type="error"
-                variant="ghost"
-                size="small"
-                :disabled="batch.selectedCount.value === 0"
-                @click="batch.batchDelete"
-              >
-                <template #icon><IconLucideTrash2 class="size-3.5" /></template>
-                <span>{{ t("songList.context.deleteFile") }}</span>
-              </SButton>
-              <SDivider vertical />
-              <SButton variant="ghost" size="small" @click="batch.exit">
-                <template #icon><IconLucideX class="size-3.5" /></template>
-                <span>{{ t("songList.batch.exit") }}</span>
-              </SButton>
-            </div>
-            <!-- 普通模式 -->
-            <div
-              v-else
-              class="flex items-center gap-3 text-sm text-on-surface-variant/60"
-              :class="
-                isDenseRow
-                  ? 'pl-3 pr-4 mx-3 h-9'
-                  : 'pl-3 pr-6 mx-3 h-10 border-2 border-solid border-transparent'
-              "
-            >
-              <div v-if="showIndex" class="w-8 shrink-0 flex items-center justify-center">
-                <span>#</span>
-              </div>
-              <div class="flex-1 min-w-0">
-                <SPopover
-                  v-if="enableSort"
-                  :side-offset="6"
-                  trigger="click"
-                  side="bottom"
-                  align="start"
-                  block
-                >
-                  <template #trigger>
-                    <div
-                      class="w-full h-full px-1.5 py-1 rounded-md cursor-pointer transition-colors hover:bg-on-surface/8"
-                    >
-                      {{ sortTitleText }}
-                    </div>
-                  </template>
-                  <div class="w-60 flex flex-col gap-3 text-sm">
-                    <div class="flex items-center gap-2 text-xs">
-                      <IconLucideArrowUpDown class="size-3.5" />
-                      <span>{{ t("songList.sort.mode") }}</span>
-                    </div>
-                    <SRadioGroup v-model:value="sortField" size="small">
-                      <SRadio value="none" :label="t('songList.sort.default')" />
-                      <SRadio value="title" :label="t('songList.sort.byTitle')" />
-                      <SRadio value="artist" :label="t('songList.sort.byArtist')" />
-                      <SRadio value="album" :label="t('songList.sort.byAlbum')" />
-                      <SRadio value="path" :label="t('songList.sort.byPath')" />
-                      <SRadio value="duration" :label="t('songList.sort.byDuration')" />
-                      <SRadio value="size" :label="t('songList.sort.bySize')" />
-                      <SRadio value="mtime" :label="t('songList.sort.byMtime')" />
-                      <SRadio value="ctime" :label="t('songList.sort.byCtime')" />
-                      <SRadio value="track" :label="t('songList.sort.byTrack')" />
-                    </SRadioGroup>
-
-                    <div class="h-px bg-outline-variant/25" />
-
-                    <div class="flex items-center gap-2 text-xs">
-                      <IconLucideArrowUpAz class="size-3.5" />
-                      <span>{{ t("songList.sort.order") }}</span>
-                    </div>
-                    <SRadioGroup
-                      v-model:value="sortOrder"
-                      size="small"
-                      :disabled="sortField === 'none'"
-                    >
-                      <SRadio value="asc" :label="t('songList.sort.asc')" />
-                      <SRadio value="desc" :label="t('songList.sort.desc')" />
-                    </SRadioGroup>
-                  </div>
-                </SPopover>
-                <div v-else class="w-full h-full px-1.5 py-1">
-                  {{ t("songList.title") }}
+                <div v-if="showIndex" class="w-8 shrink-0 flex items-center justify-center">
+                  <SCheckbox
+                    data-select-all
+                    :checked="batch.isAllSelected.value"
+                    :indeterminate="batch.isPartial.value"
+                    size="small"
+                    @update:checked="batch.toggleSelectAll"
+                    @click.stop
+                  />
                 </div>
+                <span class="text-on-surface-variant tabular-nums shrink-0">
+                  {{ t("songList.batch.selected", { count: batch.selectedCount.value }) }}
+                </span>
+                <SDivider vertical />
+                <div
+                  data-batch-actions
+                  class="flex-1 min-w-0 flex items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                >
+                  <SButton
+                    variant="ghost"
+                    circle
+                    size="large"
+                    class="shrink-0"
+                    :disabled="batch.selectedCount.value === 0"
+                    :title="t('songList.batch.invert')"
+                    :aria-label="t('songList.batch.invert')"
+                    @click="batch.invertSelection"
+                  >
+                    <template #icon><IconLucideArrowLeftRight /></template>
+                  </SButton>
+                  <SButton
+                    variant="ghost"
+                    circle
+                    size="large"
+                    class="shrink-0"
+                    :disabled="batch.selectedCount.value === 0"
+                    :title="t('songList.batch.addToQueue')"
+                    :aria-label="t('songList.batch.addToQueue')"
+                    @click="batch.addToQueue"
+                  >
+                    <template #icon><IconLucideListEnd /></template>
+                  </SButton>
+                  <SButton
+                    v-if="
+                      source !== 'local' && source !== 'plugin' && settings.system.download.enabled
+                    "
+                    variant="ghost"
+                    circle
+                    size="large"
+                    class="shrink-0"
+                    :disabled="batch.selectedCount.value === 0"
+                    :title="t('songList.batch.download')"
+                    :aria-label="t('songList.batch.download')"
+                    @click="batch.batchDownload"
+                  >
+                    <template #icon><IconLucideDownload /></template>
+                  </SButton>
+                  <SButton
+                    v-if="source === 'local' || source === 'netease'"
+                    variant="ghost"
+                    circle
+                    size="large"
+                    class="shrink-0"
+                    :disabled="batch.selectedCount.value === 0"
+                    :title="t('collection.addTo', { type: t('collection.playlist') })"
+                    :aria-label="t('collection.addTo', { type: t('collection.playlist') })"
+                    @click="openPicker(batch.selectedItems.value)"
+                  >
+                    <template #icon><IconLucideListPlus /></template>
+                  </SButton>
+                  <SButton
+                    v-if="batch.canRemove.value"
+                    variant="ghost"
+                    circle
+                    size="large"
+                    class="shrink-0"
+                    :disabled="batch.selectedCount.value === 0"
+                    :title="t('collection.removeFrom', { type: batch.collectionTypeLabel.value })"
+                    :aria-label="
+                      t('collection.removeFrom', { type: batch.collectionTypeLabel.value })
+                    "
+                    @click="batch.batchRemove"
+                  >
+                    <template #icon><IconLucideListMinus /></template>
+                  </SButton>
+                  <SButton
+                    v-if="batch.canRemoveFromCloud.value"
+                    type="error"
+                    variant="ghost"
+                    circle
+                    size="large"
+                    class="shrink-0"
+                    :disabled="batch.selectedCount.value === 0"
+                    :title="t('cloud.removeAction')"
+                    :aria-label="t('cloud.removeAction')"
+                    @click="batch.batchRemoveFromCloud"
+                  >
+                    <template #icon><IconLucideCloudOff /></template>
+                  </SButton>
+                  <SButton
+                    v-if="source === 'local'"
+                    type="error"
+                    variant="ghost"
+                    circle
+                    size="large"
+                    class="shrink-0"
+                    :disabled="batch.selectedCount.value === 0"
+                    :title="t('songList.context.deleteFile')"
+                    :aria-label="t('songList.context.deleteFile')"
+                    @click="batch.batchDelete"
+                  >
+                    <template #icon><IconLucideTrash2 /></template>
+                  </SButton>
+                </div>
+                <SDivider vertical />
+                <SButton
+                  variant="ghost"
+                  circle
+                  size="large"
+                  class="shrink-0"
+                  :title="t('songList.batch.exit')"
+                  :aria-label="t('songList.batch.exit')"
+                  @click="batch.exit"
+                >
+                  <template #icon><IconLucideX /></template>
+                </SButton>
               </div>
-              <div v-if="showAlbum" class="flex-1 min-w-0 lt-compact:hidden">
-                {{ t("songList.album") }}
-              </div>
-              <div class="w-12 shrink-0 text-center whitespace-nowrap">
-                {{ t("songList.actions") }}
-              </div>
-              <div v-if="showDuration" class="w-16 shrink-0 text-center lt-compact:hidden">
-                {{ t("songList.duration") }}
-              </div>
-              <div v-if="showSize" class="w-16 shrink-0 text-center lt-compact:hidden">
-                {{ t("songList.size") }}
+              <!-- 普通模式 -->
+              <div
+                v-else
+                :class="[
+                  rowPaddingClass,
+                  'flex items-center gap-3 text-sm text-on-surface-variant/60',
+                  'h-10 border-2 border-solid border-transparent',
+                ]"
+              >
+                <div v-if="showIndex" class="w-8 shrink-0 flex items-center justify-center">
+                  <span>#</span>
+                </div>
+                <div class="flex-1 min-w-0">
+                  <SPopover
+                    v-if="enableSort"
+                    :side-offset="6"
+                    trigger="click"
+                    side="bottom"
+                    align="start"
+                    block
+                  >
+                    <template #trigger>
+                      <div
+                        class="w-full h-full px-1.5 py-1 rounded-md cursor-pointer transition-colors hover:bg-on-surface/8"
+                      >
+                        {{ sortTitleText }}
+                      </div>
+                    </template>
+                    <div class="w-60 flex flex-col gap-3 text-sm">
+                      <div class="flex items-center gap-2 text-xs">
+                        <IconLucideArrowUpDown class="size-3.5" />
+                        <span>{{ t("songList.sort.mode") }}</span>
+                      </div>
+                      <SRadioGroup v-model:value="sortField" size="small">
+                        <SRadio value="none" :label="t('songList.sort.default')" />
+                        <SRadio value="title" :label="t('songList.sort.byTitle')" />
+                        <SRadio value="artist" :label="t('songList.sort.byArtist')" />
+                        <SRadio value="album" :label="t('songList.sort.byAlbum')" />
+                        <SRadio value="path" :label="t('songList.sort.byPath')" />
+                        <SRadio value="duration" :label="t('songList.sort.byDuration')" />
+                        <SRadio value="size" :label="t('songList.sort.bySize')" />
+                        <SRadio value="mtime" :label="t('songList.sort.byMtime')" />
+                        <SRadio value="ctime" :label="t('songList.sort.byCtime')" />
+                        <SRadio value="track" :label="t('songList.sort.byTrack')" />
+                      </SRadioGroup>
+
+                      <div class="h-px bg-outline-variant/25" />
+
+                      <div class="flex items-center gap-2 text-xs">
+                        <IconLucideArrowUpAz class="size-3.5" />
+                        <span>{{ t("songList.sort.order") }}</span>
+                      </div>
+                      <SRadioGroup
+                        v-model:value="sortOrder"
+                        size="small"
+                        :disabled="sortField === 'none'"
+                      >
+                        <SRadio value="asc" :label="t('songList.sort.asc')" />
+                        <SRadio value="desc" :label="t('songList.sort.desc')" />
+                      </SRadioGroup>
+                    </div>
+                  </SPopover>
+                  <div v-else class="w-full h-full px-1.5 py-1">
+                    {{ t("songList.title") }}
+                  </div>
+                </div>
+                <div v-if="showAlbum" class="flex-1 min-w-0 lt-compact:hidden">
+                  {{ t("songList.album") }}
+                </div>
+                <div class="w-12 shrink-0 text-center whitespace-nowrap">
+                  {{ t("songList.actions") }}
+                </div>
+                <div v-if="showDuration" class="w-16 shrink-0 text-center lt-compact:hidden">
+                  {{ t("songList.duration") }}
+                </div>
+                <div v-if="showSize" class="w-16 shrink-0 text-center lt-compact:hidden">
+                  {{ t("songList.size") }}
+                </div>
               </div>
             </div>
           </div>
@@ -881,6 +936,7 @@ defineExpose({
                 <!-- 多选模式 -->
                 <SCheckbox
                   v-if="batch.active.value"
+                  data-row-check
                   :checked="batch.selectedIds.value.has(item.id)"
                   size="small"
                   @update:checked="batch.toggle(item.id)"

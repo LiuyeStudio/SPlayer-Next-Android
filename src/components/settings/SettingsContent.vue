@@ -217,10 +217,8 @@ onMounted(() => {
 
     <!-- 窄屏页面式布局 -->
     <div v-if="isCompact" class="flex-1 min-w-0 flex flex-col min-h-0 bg-surface">
-      <!-- 吸顶头部：返回与搜索 -->
-      <div
-        class="shrink-0 bg-surface-panel border-b border-b-solid border-b-outline-variant/20 px-4 pt-2 pb-3"
-      >
+      <!-- 吸顶头部：返回与搜索，不铺底色也不加模糊，直接露出页面背景 -->
+      <div class="shrink-0 px-4 pt-2 pb-3">
         <PageTitleBar
           :title="
             mobileDetailOpen && activeId ? t(`settings.group.${activeId}`) : t('settings.title')
@@ -233,6 +231,8 @@ onMounted(() => {
           @select="onSearchSelect"
           @active-change="isSearchActive = $event"
         />
+        <!-- 搜索栏与分类列表之间的分割线，两端留白避免与页面边缘粘连 -->
+        <div class="mt-3 h-px bg-on-surface/10" />
       </div>
 
       <!-- 分类列表：分类与详情共用同一个历史条目，按链接渲染会多压一条记录，返回按钮就回不到分类列表 -->

@@ -32,12 +32,6 @@ const androidCategory: SettingCategory = {
       id: "androidNotifications",
       items: [
         {
-          key: "notificationLyricAsTitle",
-          type: "switch",
-          binding: { store: "settings", path: "system.system.notificationLyricAsTitle" },
-          defaultValue: false,
-        },
-        {
           key: "androidBackgroundPanel",
           type: "custom",
           component: AndroidBackgroundPanel,

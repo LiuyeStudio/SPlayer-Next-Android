@@ -1,19 +1,31 @@
 <script setup lang="ts">
+import type { DropdownMenuItem } from "@/components/ui/SDropdownMenu.vue";
 import { useStatusStore } from "@/stores/status";
 import { setPlayerExpanded } from "@/services/playerTransition";
+import { useSettingsDialog } from "@/settings/useSettingsDialog";
 import PlayerTopBar from "../../shared/PlayerTopBar.vue";
 import QueuePanel from "../../shared/QueuePanel.vue";
 import MobilePager from "./MobilePager.vue";
 import MobileCoverPage from "./MobileCoverPage.vue";
 import MobileLyricPage from "./MobileLyricPage.vue";
 
-/** 圆点指示器对应的页面，顺序与 Pager 插槽一致 */
-const PAGES = [
-  { index: 0, label: "切换到封面页" },
-  { index: 1, label: "切换到歌词页" },
-] as const;
-
 const status = useStatusStore();
+const settingsDialog = useSettingsDialog();
+const { t } = useI18n();
+
+/** 顶栏右侧三点菜单，只放播放设置与歌词设置两类入口 */
+const moreSettingsItems = computed<DropdownMenuItem[]>(() => [
+  { key: "player", label: t("settings.group.player") },
+  { key: "lyric", label: t("settings.group.lyric") },
+]);
+
+/**
+ * 打开选中的设置分类
+ * @param key - 设置分类 id
+ */
+const onMoreSettingsSelect = (key: string): void => {
+  settingsDialog.show(key);
+};
 
 /** 当前页索引，0 为封面页；向左滑动即切到右侧的歌词页 */
 const index = ref(0);
@@ -39,9 +51,31 @@ const onTopLeft = (): void => {
           </template>
         </SButton>
       </template>
+      <!-- 移动端把播放设置与歌词设置从底部「更多」菜单挪到右上角独立的三点入口 -->
       <template #right>
-        <!-- 顶栏右侧留空：移动端不提供布局切换与窗口按钮，「更多」已并入底部功能行 -->
-        <div class="size-11" aria-hidden="true" />
+        <div class="app-no-drag flex items-center">
+          <SDropdownMenu
+            :items="moreSettingsItems"
+            side="bottom"
+            align="end"
+            cover
+            @select="onMoreSettingsSelect"
+          >
+            <template #trigger>
+              <SButton
+                data-mobile-settings
+                type="cover"
+                variant="ghost"
+                circle
+                :size="44"
+                :title="t('settings.title')"
+                :aria-label="t('settings.title')"
+              >
+                <template #icon><IconLucideEllipsis /></template>
+              </SButton>
+            </template>
+          </SDropdownMenu>
+        </div>
       </template>
     </PlayerTopBar>
 
@@ -57,26 +91,6 @@ const onTopLeft = (): void => {
     </div>
 
     <MobileControls />
-
-    <div
-      class="pointer-events-none absolute inset-x-0 top-[calc(var(--safe-top)+1.125rem)] z-20 flex justify-center"
-    >
-      <div class="pointer-events-auto flex items-center rounded-full bg-cover/10">
-        <button
-          v-for="page in PAGES"
-          :key="page.index"
-          type="button"
-          class="flex items-center justify-center px-1.5 py-2"
-          :aria-label="page.label"
-          @click="index = page.index"
-        >
-          <span
-            class="block h-1.5 rounded-full transition-all duration-200"
-            :class="index === page.index ? 'w-4 bg-cover' : 'w-1.5 bg-cover/40'"
-          />
-        </button>
-      </div>
-    </div>
 
     <QueuePanel v-if="status.fullQueueOpen" @close="status.fullQueueOpen = false" />
   </div>

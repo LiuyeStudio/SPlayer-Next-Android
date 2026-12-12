@@ -157,16 +157,26 @@ const setOpen = (val: boolean): void => {
             : 'bg-surface-alt border border-solid border-outline-variant/30 text-on-surface',
         ]"
       >
-        <!-- 标题 + 描述 -->
-        <div v-if="title" data-dialog-header class="shrink-0 px-5 pt-4 pb-3 pr-12">
-          <DialogTitle class="text-lg font-semibold">{{ title }}</DialogTitle>
-          <DialogDescription
-            v-if="description"
-            :class="['text-xs mt-1', cover ? 'text-cover/50' : 'text-on-surface/50']"
-          >
-            {{ description }}
-          </DialogDescription>
-          <DialogDescription v-else class="sr-only">{{ title }}</DialogDescription>
+        <!-- 标题 + 描述，右侧供页面挂刷新一类的头部操作 -->
+        <div
+          v-if="title"
+          data-dialog-header
+          class="shrink-0 px-5 pt-4 pb-3"
+          :class="closable ? 'pr-12' : undefined"
+        >
+          <div class="flex items-center justify-between gap-3">
+            <div class="min-w-0">
+              <DialogTitle class="text-lg font-semibold">{{ title }}</DialogTitle>
+              <DialogDescription
+                v-if="description"
+                :class="['text-xs mt-1', cover ? 'text-cover/50' : 'text-on-surface/50']"
+              >
+                {{ description }}
+              </DialogDescription>
+              <DialogDescription v-else class="sr-only">{{ title }}</DialogDescription>
+            </div>
+            <slot name="header-actions" />
+          </div>
         </div>
         <!-- 无障碍-->
         <template v-else>

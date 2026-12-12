@@ -8,6 +8,7 @@
 import { albumModules } from "./endpoints/album";
 import { artistModules } from "./endpoints/artist";
 import { cloudModules } from "./endpoints/cloud";
+import { commentModules } from "./endpoints/comment";
 import { loginModules } from "./endpoints/login";
 import { playlistModules } from "./endpoints/playlist";
 import { recommendModules } from "./endpoints/recommend";
@@ -28,6 +29,7 @@ const modules: Record<string, NeteaseModule> = {
   ...artistModules,
   ...cloudModules,
   ...recommendModules,
+  ...commentModules,
 };
 
 /**

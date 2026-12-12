@@ -7,6 +7,7 @@
 
 import type { KGSong, Quality } from "@shared/types/platform/kugou";
 import type { QMSong } from "@shared/types/platform/qqmusic";
+import { supportsSearch } from "@/utils/pluginCapability";
 import { normalizeCoverUrl } from "./normalize";
 import {
   PLUGIN_PLATFORM_LABEL,
@@ -202,7 +203,7 @@ export const searchPluginPlatform = async (
       const pluginId: string = plugin.manifest.id;
       for (const source of PLUGIN_SOURCE_KEYS[platform]) {
         const capability = plugin.status.sources[source];
-        if (!capability?.actions.includes("musicSearch")) continue;
+        if (!supportsSearch(capability)) continue;
         try {
           const result = await searchByPlugin({ pluginId, source, keyword, page, limit });
           const candidates = result.items

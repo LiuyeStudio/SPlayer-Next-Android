@@ -5,6 +5,7 @@ import type { DropdownMenuItem } from "@/components/ui/SDropdownMenu.vue";
 import type { ContentScope } from "@/types/collection";
 import { SIDEBAR_GROUP_MY_PLAYLISTS, SIDEBAR_GROUP_SUBSCRIBED } from "@/types/settings";
 import { SIDEBAR_NAV_META, applySavedOrder, isNavFeatureOff } from "@/utils/sidebarNav";
+import { isLoginGatedPath } from "@/router/loginGate";
 import { useSettingsStore } from "@/stores/settings";
 import { useStatusStore } from "@/stores/status";
 import { usePlaylistStore } from "@/stores/playlist";
@@ -57,11 +58,16 @@ const sourceOptions = computed<SSelectOption[]>(() => [
   { value: "online", label: t("collection.onlinePlaylist") },
 ]);
 
+/** 我的歌单实际来源：未登录时在线歌单不可用，回落本地避免落到空分组 */
+const playlistSource = computed<ContentScope>(() =>
+  userStore.isLoggedIn ? status.myPlaylistSource : "local",
+);
+
 const createDialogOpen = ref(false);
 const createMode = ref<ContentScope>("local");
 
 const handleCreate = (): void => {
-  createMode.value = status.myPlaylistSource;
+  createMode.value = playlistSource.value;
   createDialogOpen.value = true;
 };
 
@@ -71,39 +77,40 @@ const handleCreated = (playlistId: string, scope: ContentScope): void => {
   router.push(`/collection/${scope === "local" ? "local" : "netease"}/playlist/${playlistId}`);
 };
 
-/** 我的歌单分组头部 */
-const renderMyHeader = () =>
-  h("div", { class: "flex items-center justify-between gap-2 pl-3 pr-1 min-h-10" }, [
-    h(
-      SPopselect,
-      {
-        modelValue: status.myPlaylistSource,
-        options: sourceOptions.value,
-        side: "bottom",
-        align: "start",
-        "onUpdate:modelValue": (value) => (status.myPlaylistSource = value as ContentScope),
-      },
-      {
-        trigger: () =>
-          h(
-            "span",
-            {
-              class:
-                "inline-flex items-center gap-1 text-sm text-on-surface-variant/70 hover:text-on-surface cursor-pointer leading-none transition-colors duration-200",
-            },
-            [
-              t("collection.my", { type: t("collection.playlist") }),
-              h(IconLucideChevronDown, { class: "size-3.5" }),
-            ],
-          ),
-      },
-    ),
+/** 我的歌单分组头部，未登录时不提供在线/本地切换 */
+const renderMyHeader = () => {
+  const title = t("collection.my", { type: t("collection.playlist") });
+  const triggerClass =
+    "inline-flex items-center gap-1 text-sm text-on-surface-variant/70 hover:text-on-surface cursor-pointer leading-none transition-colors duration-200";
+  const labelClass =
+    "inline-flex items-center gap-1 text-sm text-on-surface-variant/70 leading-none";
+  return h("div", { class: "flex items-center justify-between gap-2 pl-3 pr-1 min-h-10" }, [
+    userStore.isLoggedIn
+      ? h(
+          SPopselect,
+          {
+            modelValue: status.myPlaylistSource,
+            options: sourceOptions.value,
+            side: "bottom",
+            align: "start",
+            "onUpdate:modelValue": (value) => (status.myPlaylistSource = value as ContentScope),
+          },
+          {
+            trigger: () =>
+              h("span", { class: triggerClass }, [
+                title,
+                h(IconLucideChevronDown, { class: "size-3.5" }),
+              ]),
+          },
+        )
+      : h("span", { class: labelClass }, title),
     h(
       SButton,
       { variant: "tertiary", size: 26, round: true, onClick: handleCreate },
       { icon: () => h(IconLucidePlus, { class: "size-3.5" }) },
     ),
   ]);
+};
 
 /** 「收藏的歌单」分组头部 */
 const renderSubscribedHeader = () =>
@@ -121,7 +128,7 @@ const hiddenKeys = computed(() => new Set(appearance.sidebarHiddenKeys));
 const myPlaylistItems = computed<SMenuItem[]>(() => {
   const showCover = appearance.sidebarPlaylistCover;
   const hidden = hiddenKeys.value;
-  const local = status.myPlaylistSource === "local";
+  const local = playlistSource.value === "local";
   const items: SMenuItem[] = local
     ? playlistStore.playlists.map((pl) => ({
         key: `/collection/local/playlist/${pl.id}`,
@@ -196,6 +203,8 @@ const navItems = computed<SMenuItem[]>(() => {
       if (hidden.has(key)) continue;
       const entry = SIDEBAR_NAV_META[key];
       if (!entry || isNavFeatureOff(entry, systemSettings)) continue;
+      // 只提供登录态内容的入口在未登录时不渲染，登录后随 isLoggedIn 直接出现
+      if (!userStore.isLoggedIn && isLoginGatedPath(router, key)) continue;
       const item: SMenuItem = {
         key,
         label: t(entry.labelKey),
@@ -203,7 +212,7 @@ const navItems = computed<SMenuItem[]>(() => {
         // 哈希路由下链接需要带 #，否则会被当成外链地址
         to: `#${key}`,
       };
-      if (key === "/liked") item.trailing = renderHeartModeTrailing;
+      if (key === "/liked" && userStore.isLoggedIn) item.trailing = renderHeartModeTrailing;
       if (key === "/download" && downloadStore.activeCount > 0)
         item.trailing = renderDownloadTrailing;
       items.push(item);
@@ -237,7 +246,7 @@ const menuItems = computed<SMenuItem[]>(() => {
   const showMy = !hidden.has(SIDEBAR_GROUP_MY_PLAYLISTS);
   const showSubscribed =
     !hidden.has(SIDEBAR_GROUP_SUBSCRIBED) &&
-    status.myPlaylistSource === "online" &&
+    playlistSource.value === "online" &&
     subscribedItems.value.length > 0;
   if ((showMy || showSubscribed) && items[items.length - 1]?.type !== "divider")
     items.push({ key: "divider-playlist", type: "divider" });

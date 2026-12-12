@@ -11,6 +11,7 @@ import type {
   PluginSearchResult,
 } from "@shared/types/plugin";
 import type { Track } from "@shared/types/player";
+import { supportsSearch } from "@/utils/pluginCapability";
 import { pluginError } from "./errors";
 import { callOn, type PluginRuntime } from "./runtime";
 
@@ -101,7 +102,7 @@ export const searchPluginSource = async (
   if (!capability) {
     throw pluginError(PluginErrorCodes.NOT_READY, "Plugin source is not ready");
   }
-  if (!capability.actions.includes("musicSearch")) {
+  if (!supportsSearch(capability)) {
     throw pluginError(PluginErrorCodes.ACTION_UNSUPPORTED, "Plugin source does not support search");
   }
 

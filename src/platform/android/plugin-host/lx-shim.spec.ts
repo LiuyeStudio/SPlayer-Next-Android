@@ -109,6 +109,89 @@ describe("buildLxShim musicUrl", () => {
       musicUrl({ source: "wy", quality: "hq", musicInfo: { songmid: "186016" } }),
     ).rejects.toThrow(/not registered the request handler/);
   });
+
+  it("把宿主的复合曲目 id 还原成脚本认识的标识", async () => {
+    const { lx, handlers } = createHarness();
+    const calls: Array<Record<string, unknown>> = [];
+    void lx.on("request", (payload) => {
+      calls.push(payload as Record<string, unknown>);
+      return "https://cdn.example.com/a.mp3";
+    });
+    const musicUrl = await handshake(lx, handlers);
+
+    await musicUrl({
+      source: "wy",
+      quality: "hq",
+      musicInfo: { id: "plugin:p1:wy:186016", songmid: "plugin:p1:wy:186016" },
+    });
+
+    const passed = (calls[0].info as { musicInfo: Record<string, unknown> }).musicInfo;
+    expect(passed.songmid).toBe("186016");
+    expect(passed.songId).toBe("186016");
+  });
+});
+
+describe("buildLxShim musicSearch", () => {
+  /** 一条带取址标识的搜索结果 */
+  const ENTRY = {
+    id: "186016",
+    name: "晴天",
+    singer: "周杰伦",
+    album: "叶惠美",
+    hash: "HASH_186016",
+    interval: 269,
+  };
+
+  /**
+   * 让脚本同时处理搜索与取址
+   * @param lx - lx 垫片
+   * @param calls - 记录收到的请求
+   */
+  const stubScript = (lx: LxLike, calls: Array<Record<string, unknown>>) => {
+    void lx.on("request", (payload) => {
+      const request = payload as { action?: string };
+      calls.push(request as Record<string, unknown>);
+      if (request.action === "search") return { list: [ENTRY] };
+      return "https://cdn.example.com/a.mp3";
+    });
+  };
+
+  it("用脚本认识的 search 动作名并带上关键词与分页", async () => {
+    const { lx, handlers } = createHarness();
+    const calls: Array<Record<string, unknown>> = [];
+    stubScript(lx, calls);
+    await handshake(lx, handlers);
+    const search = handlers.get("musicSearch") as (
+      params: unknown,
+    ) => Promise<{ list: Array<Record<string, unknown>> }>;
+
+    const result = await search({ source: "mg", keyword: "晴天", page: 1, limit: 10 });
+
+    expect(calls[0].action).toBe("search");
+    const info = calls[0].info as Record<string, unknown>;
+    expect(info.keyword).toBe("晴天");
+    expect(info.text).toBe("晴天");
+    expect(info.pagesize).toBe(10);
+    expect(result.list[0].name).toBe("晴天");
+  });
+
+  it("搜索结果的取址标识放进 extra，取址时补齐宿主没带的字段", async () => {
+    const { lx, handlers } = createHarness();
+    const calls: Array<Record<string, unknown>> = [];
+    stubScript(lx, calls);
+    const musicUrl = await handshake(lx, handlers);
+    const search = handlers.get("musicSearch") as (
+      params: unknown,
+    ) => Promise<{ list: Array<Record<string, unknown>> }>;
+
+    const result = await search({ source: "wy", keyword: "晴天", page: 1, limit: 10 });
+    expect((result.list[0].extra as Record<string, unknown>).hash).toBe("HASH_186016");
+
+    await musicUrl({ source: "wy", quality: "hq", musicInfo: { songmid: "186016" } });
+
+    const passed = (calls[1].info as { musicInfo: Record<string, unknown> }).musicInfo;
+    expect(passed.hash).toBe("HASH_186016");
+  });
 });
 
 describe("buildLxShim lx.request", () => {

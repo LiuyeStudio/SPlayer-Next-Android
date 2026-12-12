@@ -1,5 +1,6 @@
 import type { Track, TrackSource } from "@shared/types/player";
 import type { Platform } from "@shared/types/platform";
+import { isPlatform } from "@shared/types/platform";
 import type { QualityLevel } from "@/utils/quality";
 import { streamingSourceForTrack } from "@shared/utils/streamingSource";
 import { useSettingsStore } from "@/stores/settings";
@@ -8,15 +9,18 @@ import { useUserStore } from "@/stores/user";
 import { resolveNeteaseUrl, type NeteasePlayUrlResult } from "@/apis/song/netease";
 import { resolveQQMusicUrl } from "@/apis/song/qqmusic";
 import { resolveKugouUrl } from "@/apis/song/kugou";
+import { resolveKuwoUrl } from "@/apis/song/kuwo";
 import { ErrorCode } from "@shared/types/errors";
 import { handleError } from "@/utils/errors";
 import { buildPluginMusicInfo } from "@/services/pluginMusicInfo";
 
-/** 在线平台 source → 插件 source key */
+/** 在线平台 source → 插件 source key，键名沿用 LX 生态的约定 */
 const PLATFORM_TO_PLUGIN_SOURCE: Record<Platform, string> = {
   netease: "wy",
   qqmusic: "tx",
   kugou: "kg",
+  kuwo: "kw",
+  migu: "mg",
 };
 
 /** 记录每个平台上一个成功取到地址的插件，键为曲目来源平台 */
@@ -88,9 +92,9 @@ export interface ResolveTrackSourceOptions {
 /**
  * 检查给定 source 是否为在线平台
  * @param source - 要检查的 source
+ * @returns 是否为 Platform 之一
  */
-const isOnlinePlatform = (source: TrackSource): source is Platform =>
-  source === "netease" || source === "qqmusic" || source === "kugou";
+const isOnlinePlatform = (source: TrackSource): source is Platform => isPlatform(source);
 
 /**
  * 派生缓存键
@@ -335,6 +339,20 @@ const resolveOnlineUrl = async (
       officialErrorCode = ErrorCode.NETWORK_ERROR;
     }
   }
+  if (track.source === "kuwo" && !options.skipOfficialOnline) {
+    try {
+      const resolved = await resolveKuwoUrl(track);
+      if (resolved.available) {
+        return { ok: true, url: resolved.url, isTrial: false, provider: "official" };
+      }
+      officialErrorCode = resolved.errorCode;
+    } catch (err) {
+      console.warn("[audio-source] official Kuwo URL resolve failed:", err);
+      officialErrorCode = ErrorCode.NETWORK_ERROR;
+    }
+  }
+  // 咪咕官方取址接口被服务端拒绝（businessCode 200002），只能交给插件音源，
+  // 因此这里不设置 officialErrorCode，避免插件失败时误报成官方错误
   // 会员曲目仍交给插件尝试：插件可能自带会员凭证，只有插件也失败时才回落到官方结论
   const pluginResolved = await resolveByPlugin(track, songLevel, options.skipPluginIds ?? []);
   if (pluginResolved.ok) return pluginResolved;

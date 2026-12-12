@@ -1,0 +1,159 @@
+/**
+ * QQ 音乐搜索与取址的单元测试
+ *
+ * 响应样本取自真实接口结构（已删掉与映射无关的字段），
+ * 原生 HTTP 插件被打桩，因此断言的是参数拼装、签名与字段映射本身
+ */
+
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const { requestMock } = vi.hoisted(() => ({ requestMock: vi.fn() }));
+
+vi.mock("../../plugins/http", () => ({ httpPlugin: { request: requestMock } }));
+
+import { qqSearch } from "./endpoints/search";
+import { qqSongUrl } from "./endpoints/songUrl";
+
+/**
+ * 让下一次插件请求返回指定响应
+ * @param body - 响应体
+ */
+const respond = (body: unknown): void => {
+  requestMock.mockResolvedValue({ status: 200, body: JSON.stringify(body) });
+};
+
+/** 取最近一次请求的地址与请求体 */
+const lastRequest = (): { url: string; body: Record<string, unknown> } => {
+  const call = requestMock.mock.calls.at(-1)?.[0] as { url: string; body: string };
+  return { url: call.url, body: JSON.parse(call.body) as Record<string, unknown> };
+};
+
+/** 四分类搜索共用的响应样本 */
+const SEARCH_RESPONSE = {
+  code: 0,
+  request: {
+    code: 0,
+    data: {
+      meta: { sum: 100 },
+      body: {
+        item_song: [
+          { id: 1, mid: "song", title: "晴天", interval: 269, file: { media_mid: "songfile" } },
+        ],
+        item_album: [{ albummid: "album", name: "叶惠美" }],
+        singer: [{ singerMID: "artist", singerName: "周杰伦" }],
+        item_songlist: [{ dissid: "playlist", dissname: "<em>周杰伦</em>精选" }],
+      },
+    },
+  },
+};
+
+describe("QQ 音乐搜索", () => {
+  beforeEach(() => requestMock.mockReset());
+
+  it("单曲搜索走签名入口并映射基础字段", async () => {
+    respond(SEARCH_RESPONSE);
+    const result = await qqSearch({ keywords: "周杰伦", type: 0, page: 2, limit: 50 });
+
+    expect(result.status).toBe(200);
+    expect(result.body).toMatchObject({ code: 200, total: 100 });
+    expect(result.body.songs).toEqual([
+      expect.objectContaining({ id: "1", mid: "song", name: "晴天", duration: 269000 }),
+    ]);
+
+    const { url, body } = lastRequest();
+    expect(new URL(url).pathname).toBe("/cgi-bin/musics.fcg");
+    expect(new URL(url).searchParams.get("sign")).toMatch(/^zzc[a-z0-9]+$/);
+    expect(body).toMatchObject({
+      comm: { tmeAppID: "qqmusiclight", cv: "1003006", v: "1003006" },
+      request: {
+        module: "music.search.SearchCgiService",
+        method: "DoSearchForQQMusicLite",
+        param: { query: "周杰伦", search_type: 0, page_num: 2, num_per_page: 50 },
+      },
+    });
+  });
+
+  it.each([
+    [8, 2, "albums", { id: "album", name: "叶惠美" }],
+    [9, 1, "artists", { id: "artist", name: "周杰伦" }],
+    [2, 3, "playlists", { id: "playlist", name: "周杰伦精选" }],
+  ] as const)("分类 %i 映射到 search_type %i 的 %s 字段", async (type, searchType, field, item) => {
+    respond(SEARCH_RESPONSE);
+    const result = await qqSearch({ keywords: "周杰伦", type, page: 1, limit: 30 });
+    expect(result.body[field]).toEqual([expect.objectContaining(item)]);
+    const { body } = lastRequest();
+    expect((body.request as { param: { search_type: number } }).param.search_type).toBe(searchType);
+  });
+
+  it("缺少关键词不发请求", async () => {
+    const result = await qqSearch({ keywords: "" });
+    expect(result.body).toMatchObject({ code: 400 });
+    expect(requestMock).not.toHaveBeenCalled();
+  });
+
+  it("不支持的搜索类型返回 400", async () => {
+    const result = await qqSearch({ keywords: "周杰伦", type: 5 });
+    expect(result.body).toMatchObject({ code: 400 });
+    expect(requestMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("QQ 音乐取址", () => {
+  beforeEach(() => requestMock.mockReset());
+
+  it("高音质落空时顺位降档并标记回落", async () => {
+    respond({
+      code: 0,
+      req_0: {
+        code: 0,
+        data: {
+          sip: ["http://dl.stream.qqmusic.qq.com/"],
+          midurlinfo: [
+            { filename: "F000songfilesongfile.flac", purl: "" },
+            { filename: "M800songfilesongfile.mp3", purl: "/M800songfilesongfile.mp3?vkey=1" },
+          ],
+        },
+      },
+    });
+
+    const result = await qqSongUrl({ mid: "songfile", level: "lossless" });
+    expect(result.body).toMatchObject({ code: 200 });
+    expect(result.body.data).toEqual([
+      {
+        id: "songfile",
+        url: "https://dl.stream.qqmusic.qq.com/M800songfilesongfile.mp3?vkey=1",
+        level: "hq",
+        format: "mp3",
+        isFallback: true,
+      },
+    ]);
+
+    const { body } = lastRequest();
+    expect((body.req_0 as { param: { filename: string[] } }).param.filename).toEqual([
+      "F000songfilesongfile.flac",
+      "M800songfilesongfile.mp3",
+      "M500songfilesongfile.mp3",
+      "C400songfilesongfile.m4a",
+    ]);
+    expect((body.comm as { g_tk: number }).g_tk).toBe(5381);
+  });
+
+  it("全部档位没有直链时返回 403 并说明原因", async () => {
+    respond({ code: 0, req_0: { code: 0, data: { midurlinfo: [{ filename: "x", purl: "" }] } } });
+    const result = await qqSongUrl({ mid: "songfile", level: "hq" });
+    expect(result.body).toMatchObject({ code: 403 });
+    expect((result.body.data as Array<{ url: string }>)[0].url).toBe("");
+  });
+
+  it("取址接口异常时返回 502 而不是抛出", async () => {
+    requestMock.mockResolvedValue({ status: 502, body: "" });
+    const result = await qqSongUrl({ mid: "songfile", level: "hq" });
+    expect(result.body).toMatchObject({ code: 502 });
+  });
+
+  it("缺少 mid 直接返回 400", async () => {
+    const result = await qqSongUrl({ mid: "" });
+    expect(result.body).toMatchObject({ code: 400 });
+    expect(requestMock).not.toHaveBeenCalled();
+  });
+});

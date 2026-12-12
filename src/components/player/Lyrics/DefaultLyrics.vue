@@ -218,6 +218,41 @@ const handleLineClick = (timeMs: number) => {
   emit("seek", timeMs);
 };
 
+/** 引擎内部的纵向位置弹簧，只取拖动期间落位需要的最小接口 */
+interface DragSpring {
+  getTargetPosition(): number;
+  setPosition(position: number): void;
+}
+
+/** 引擎内部需要跟随拖动直接落位的弹簧集合 */
+interface DragSpringGroup {
+  positionSprings: DragSpring[];
+  bottomLineSpring: DragSpring;
+}
+
+/**
+ * 把纵向位置弹簧直接落到目标位置
+ *
+ * 引擎在触摸拖动时走的是弹簧缓动（每个 touchmove 只更新目标位置），位移永远追不上手指，
+ * 松手后还要继续收敛；直接落位后拖动与手指 1:1 跟随、松手即停，自动滚动的缓动不受影响
+ */
+const settleDragSprings = (): void => {
+  const engine = renderer as unknown as DragSpringGroup | null;
+  if (!engine) return;
+  for (const spring of engine.positionSprings) spring.setPosition(spring.getTargetPosition());
+  const bottomSpring = engine.bottomLineSpring;
+  bottomSpring.setPosition(bottomSpring.getTargetPosition());
+};
+
+/**
+ * 触摸拖动期间逐帧落位
+ *
+ * 引擎的 touchmove 监听在构造时先注册，本监听在同一元素上后执行，此时目标位置已按本次位移更新
+ */
+const handleDragFrame = (): void => {
+  settleDragSprings();
+};
+
 onMounted(async () => {
   if (!containerRef.value) return;
   const { lyricLines: _lyricLines, initialTime: _initialTime, ...config } = props;
@@ -227,6 +262,7 @@ onMounted(async () => {
     springConfig: props.springConfig ?? {},
     onLineClick: handleLineClick,
   });
+  containerRef.value.addEventListener("touchmove", handleDragFrame, { passive: true });
   if (props.initialTime > 0) {
     renderer.setCurrentTime(props.initialTime);
   }
@@ -243,6 +279,7 @@ onMounted(async () => {
 });
 
 onUnmounted(() => {
+  containerRef.value?.removeEventListener("touchmove", handleDragFrame);
   renderer?.dispose();
   renderer = null;
 });

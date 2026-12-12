@@ -9,6 +9,7 @@ import { getQualityLabel } from "@/utils/quality";
 import { navigateToArtist } from "@/utils/navigate";
 import { setPlayerExpanded } from "@/services/playerTransition";
 import { resolvePreviewFontSize } from "@/utils/lyric/fontSize";
+import { buildPreviewWindow, fitPreviewRows } from "@/utils/lyric/previewWindow";
 import PlayerCover from "../../shared/PlayerCover.vue";
 
 const emit = defineEmits<{
@@ -100,14 +101,6 @@ const openArtist = (artist: Artist): void => {
   if (navigated) setPlayerExpanded(false);
 };
 
-/**
- * 取指定歌词行的纯文本
- * @param index - 歌词行索引
- * @returns 逐字片段拼接后的行文本
- */
-const lineText = (index: number): string =>
-  media.parsedLyric[index]?.words.map((word) => word.word).join("") ?? "";
-
 /** 当前行索引，时间叠加单曲歌词偏移 */
 const currentIndex = computed(() =>
   findLyricIndex(media.parsedLyric, status.position + status.lyricOffsetMs),
@@ -118,35 +111,59 @@ const hintText = computed(() => (media.lyricLoading ? "歌词加载中" : "暂�
 
 /** 预览窗口固定三行，当前行居中，上下两行做模糊淡化 */
 const LYRIC_WINDOW_SIZE = 3;
-/** 当前行折行后的最大行数，超出用省略号收尾，窗口高度才有上限 */
+/** 当前行折行后的最大行数，超出用省略号收尾 */
 const CURRENT_MAX_LINES = 2;
 /** 字号与全屏歌词共用设置但收窄一档，长句才有换行余地 */
 const lyricFontSize = computed(() => resolvePreviewFontSize(settings.lyric.fontSize));
 const lyricLineHeight = computed(() => Math.round(lyricFontSize.value * 1.55));
-/** 窗口高度为当前行预留折行空间，长句换成两行时不会撑开或裁切 */
-const lyricWindowHeight = computed(
-  () => lyricLineHeight.value * (LYRIC_WINDOW_SIZE + CURRENT_MAX_LINES - 1),
+/** 窗口高度恒为三行，当前行折行时靠少显示一句相邻歌词保持总行数不变 */
+const lyricWindowHeight = computed(() => lyricLineHeight.value * LYRIC_WINDOW_SIZE);
+
+/** 预览窗口：以当前行为中心取三行，不足时补空行保持高度稳定，间奏行显示等待点 */
+const windowLines = computed(() =>
+  buildPreviewWindow(media.parsedLyric, currentIndex.value, LYRIC_WINDOW_SIZE),
 );
 
-/** 预览窗口：以当前行为中心取三行，不足时补空行保持高度稳定 */
-const windowLines = computed<{ key: string; text: string; isCurrent: boolean; isEdge: boolean }[]>(
-  () => {
-    const lines = media.parsedLyric;
-    const current = currentIndex.value;
-    const half = Math.floor(LYRIC_WINDOW_SIZE / 2);
-    const items: { key: string; text: string; isCurrent: boolean; isEdge: boolean }[] = [];
-    for (let offset = -half; offset <= half; offset += 1) {
-      const index = current + offset;
-      const inRange = index >= 0 && index < lines.length;
-      items.push({
-        key: `lyric-${index}`,
-        text: inRange ? lineText(index) : "",
-        isCurrent: offset === 0,
-        isEdge: Math.abs(offset) === half,
-      });
-    }
-    return items;
+/** 当前行元素，用于测量它是否折成了两行 */
+const currentLineEl = ref<HTMLElement | null>(null);
+/** 当前行是否折行，折行时让出最后一句以免总行数变成四行 */
+const currentWrapped = ref(false);
+
+/**
+ * 记录当前行元素引用
+ * @param el - 绑定到当前行时的 DOM 元素，解绑时为 null
+ * @param isCurrent - 该行是否为当前播放行
+ */
+const bindCurrentLine = (
+  el: Element | ComponentPublicInstance | null,
+  isCurrent: boolean,
+): void => {
+  if (!isCurrent) return;
+  currentLineEl.value = el instanceof HTMLElement ? el : null;
+};
+
+/** 按元素实际高度判定当前行是否折行 */
+const measureCurrentLine = (): void => {
+  const element = currentLineEl.value;
+  currentWrapped.value =
+    element !== null && element.offsetHeight > lyricLineHeight.value * (CURRENT_MAX_LINES - 0.6);
+};
+
+/** 实际渲染的窗口行，当前行折行时裁掉最后一句，视觉上仍是三行 */
+const renderedLines = computed(() => fitPreviewRows(windowLines.value, currentWrapped.value));
+
+/** 歌词区域宽度变化会改变折行结果，需要重新测量 */
+const lyricBox = ref<HTMLElement | null>(null);
+useResizeObserver(lyricBox, () => measureCurrentLine());
+
+/** 换行内容或字号变化后重新测量折行状态 */
+watch(
+  [windowLines, lyricFontSize],
+  async () => {
+    await nextTick();
+    measureCurrentLine();
   },
+  { immediate: true },
 );
 </script>
 
@@ -218,6 +235,7 @@ const windowLines = computed<{ key: string; text: string; isCurrent: boolean; is
           </div>
 
           <button
+            ref="lyricBox"
             type="button"
             class="relative mt-1 flex w-full shrink-0 flex-col items-center justify-center overflow-hidden text-center"
             :style="{ height: `${lyricWindowHeight}px` }"
@@ -229,8 +247,9 @@ const windowLines = computed<{ key: string; text: string; isCurrent: boolean; is
                 class="s-lyric-roll flex w-full min-w-0 flex-col items-center"
               >
                 <span
-                  v-for="line in windowLines"
+                  v-for="line in renderedLines"
                   :key="line.key"
+                  :ref="(el) => bindCurrentLine(el as Element | null, line.isCurrent)"
                   class="w-full min-w-0 max-w-full bg-clip-text text-transparent"
                   :class="[
                     line.isCurrent

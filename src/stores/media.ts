@@ -15,6 +15,7 @@ import {
 } from "lyric-kit";
 import { applyLyricExclude } from "@/utils/lyric/lyricStripper";
 import { applyLyricCjkTransform } from "@/utils/lyric/cjkTransform";
+import { trackIdentity } from "@/utils/track/identity";
 
 export const useMediaStore = defineStore("media", () => {
   watchLyricPreference();
@@ -50,6 +51,15 @@ export const useMediaStore = defineStore("media", () => {
   /** 当前歌词文件制作者列表 */
   const lyricAuthors = ref<string[]>([]);
 
+  /** 当前展示歌词所属曲目的身份；换曲后清空，避免旧歌词被当成当前曲的歌词 */
+  const lyricTrackIdentity = ref("");
+
+  /** 当前展示的歌词是否确实属于当前曲目 */
+  const lyricMatchesTrack = computed(
+    () =>
+      lyricTrackIdentity.value !== "" && lyricTrackIdentity.value === trackIdentity(track.value),
+  );
+
   /** 同步当前歌词源到主进程 */
   const syncToMain = (): void => {
     try {
@@ -66,11 +76,19 @@ export const useMediaStore = defineStore("media", () => {
 
   /**
    * 更新 track
+   *
+   * 换曲时同步丢弃上一首的歌词与详情：TrackDetail 里的内嵌歌词、同名歌词文件都只属于原曲，
+   * 留着会让后续幂等刷新（偏好变化、手动匹配）读出上一首的歌词并写进当前曲
    * @param newTrack - 新的歌曲信息
    * @param newDetail - 新的歌曲详细信息；省略则保留现有 detail
    */
   const setTrack = (newTrack: Track, newDetail?: TrackDetail): void => {
+    const changed = trackIdentity(newTrack) !== trackIdentity(track.value);
     track.value = newTrack;
+    if (changed) {
+      detail.value = null;
+      resetLyricState();
+    }
     if (newDetail) detail.value = newDetail;
   };
 
@@ -134,6 +152,7 @@ export const useMediaStore = defineStore("media", () => {
     lyricContent.value = null;
     parsedLyric.value = [];
     lyricAuthors.value = [];
+    lyricTrackIdentity.value = "";
     lyricIndex.value = -1;
     lyricLoading.value = true;
     syncToMain();
@@ -154,11 +173,14 @@ export const useMediaStore = defineStore("media", () => {
 
   /**
    * 原子写入歌词
+   *
+   * 写入时记下歌词所属的曲目身份，后续刷新据此判断屏幕上的歌词是否还是当前曲的
    * @param source - 歌词源
    * @param input - 主歌词 + 可选翻译 / 音译；传 null 即清空
    */
   const setLyric = (source: LyricData, input: LyricInput | null): void => {
     const token = ++transformToken;
+    lyricTrackIdentity.value = trackIdentity(track.value);
     let nextLines: LyricLine[] = [];
     let authors: string[] = [];
     let hasWordTiming = false;
@@ -257,6 +279,7 @@ export const useMediaStore = defineStore("media", () => {
     lyricContent.value = null;
     parsedLyric.value = [];
     lyricAuthors.value = [];
+    lyricTrackIdentity.value = "";
     lyricLoading.value = false;
     lyricIndex.value = -1;
     syncToMain();
@@ -272,6 +295,7 @@ export const useMediaStore = defineStore("media", () => {
     wordTimed,
     parsedLyric,
     lyricAuthors,
+    lyricMatchesTrack,
     lyricLoading,
     lyricIndex,
     setTrack,

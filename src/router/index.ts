@@ -1,5 +1,6 @@
 import { createRouter, createWebHashHistory } from "vue-router";
 import { trackSettingsEntry } from "@/components/settings/back-target";
+import { installOnboardingGate } from "@/router/onboardingGate";
 
 const router = createRouter({
   history: createWebHashHistory(),
@@ -13,6 +14,11 @@ const router = createRouter({
       path: "/agreement-update",
       name: "agreement-update",
       component: () => import("@/pages/AgreementUpdate.vue"),
+    },
+    {
+      path: "/agreement",
+      name: "agreement",
+      component: () => import("@/pages/AgreementView.vue"),
     },
     {
       path: "/",
@@ -47,16 +53,19 @@ const router = createRouter({
           path: "daily",
           name: "daily",
           component: () => import("@/pages/Daily.vue"),
+          meta: { requiresLogin: true },
         },
         {
           path: "favorites",
           name: "favorites",
           component: () => import("@/pages/Favorites.vue"),
+          meta: { requiresLogin: true },
         },
         {
           path: "cloud",
           name: "cloud",
           component: () => import("@/pages/Cloud.vue"),
+          meta: { requiresLogin: true },
         },
         {
           path: "collection/:source/:type/:id",
@@ -137,5 +146,8 @@ const router = createRouter({
 
 // 设置页返回按钮需要区分「从分类列表进来」与「直达某个分类」，入口方式跟随路由记录
 trackSettingsEntry(router);
+
+// 未完成首启引导或协议版本过期时先把用户挡在引导 / 协议确认页
+installOnboardingGate(router);
 
 export default router;

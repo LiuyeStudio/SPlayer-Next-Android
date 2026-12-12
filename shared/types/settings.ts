@@ -146,6 +146,10 @@ export interface DesktopLyricSettings {
   useCSSDrag: boolean;
   /** 整体不透明度 0-1，仅 Android 浮窗使用 */
   opacity?: number;
+  /** 横排最大宽度，单位 dp，0 表示不限制；仅 Android 浮窗使用 */
+  maxWidth?: number;
+  /** 竖排最大高度，单位 dp，0 表示不限制；仅 Android 浮窗使用 */
+  maxHeight?: number;
 }
 
 /** 灵动岛歌词切换动画 */
@@ -360,8 +364,8 @@ export interface DownloadSettings {
   enabled: boolean;
   /** 下载目录；null 使用系统下载目录下的应用子目录 */
   dir: string | null;
-  /** 下载音质 */
-  quality: PluginQuality;
+  /** 下载音质；空串表示跟随默认，下载前再让用户选择 */
+  quality: PluginQuality | "";
   /** 模拟播放下载：NCM 用播放接口替代下载接口，避免占用每日下载次数 */
   usePlaybackForDownload: boolean;
   /** 文件名模板，支持 {artist} {title} {album}；不含子目录 */

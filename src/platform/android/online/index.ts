@@ -1,8 +1,8 @@
 /**
  * Android 渲染层的音源 API 实现
  *
- * 网易云走移植的官方接口；qqmusic / kugou 没有官方实现，交给音源插件驱动
- * （见 online/plugin/provider.ts）
+ * 五个平台都走移植的官方接口；qqmusic / kugou 官方只支持匿名的搜索与取址，
+ * 未实现的接口与失败的请求再交给音源插件兜底（见 online/plugin/provider.ts）
  */
 
 import { httpPlugin, type NeteaseLoginResult } from "../plugins/http";
@@ -10,6 +10,11 @@ import type { ApiPlatform, ApisApi, ApiCallResponse } from "@shared/types/apis";
 import { callNetease } from "./netease/api";
 import { clearCookieMirror, syncCookieMirror } from "./netease/session";
 import { NeteaseRequestError } from "./netease/transport";
+import { PlatformRequestError } from "./http";
+import { callKuwo } from "./kuwo/api";
+import { callMigu } from "./migu/api";
+import { callQQMusic } from "./qqmusic/api";
+import { callKugou } from "./kugou/api";
 import { callPluginPlatform } from "./plugin/provider";
 import { LOGIN_ERROR } from "./login-errors";
 
@@ -22,11 +27,13 @@ const LOGIN_COOKIE_URL = "https://music.163.com/weapi";
 /** 校验登录态时直接请求的账号接口，只有真实登录态才会返回 account 与 profile */
 const ACCOUNT_PROBE_URL = "https://music.163.com/api/w/nuser/account/get";
 
-/** 各平台会话所在的 cookie 域，三个平台的登录态都落在插件共享的持久罐里 */
+/** 各平台会话所在的 cookie 域，五个平台的登录态都落在插件共享的持久罐里 */
 const SESSION_COOKIE_DOMAIN: Record<ApiPlatform, string> = {
   netease: "163.com",
   qqmusic: "qq.com",
   kugou: "kugou.com",
+  kuwo: "kuwo.cn",
+  migu: "migu.cn",
 };
 
 /** 登录态校验的重试次数与间隔，用于等服务器完成会话建立 */
@@ -160,17 +167,46 @@ export const createOnlineApisApi = (): ApisApi => {
     params: Record<string, unknown> = {},
   ): Promise<ApiCallResponse> => {
     if (platform === "qqmusic" || platform === "kugou") {
-      const result = await callPluginPlatform(platform, name, params);
-      if (result.status >= 400) {
+      const api = platform === "qqmusic" ? callQQMusic : callKugou;
+      try {
+        const result = await api(name, params);
+        const code = Number(result.body.code);
+        // 官方实现把业务失败放在 body.code 里，200 与缺省都算成功
+        if (result.status < 400 && (Number.isNaN(code) || code === 200)) {
+          return { ok: true, status: result.status, body: result.body, data: result.body };
+        }
+        throw new PlatformRequestError(
+          messageOf(result.body) || `Android ${platform} 返回错误码 ${code}`,
+          result.status,
+          result.body,
+        );
+      } catch (error) {
+        // 未实现的接口与会员曲目都只能靠插件补齐，两边的失败说明都要留给用户
+        const officialMessage = errorMessage(error);
+        const fallback = await callPluginPlatform(platform, name, params);
+        if (fallback.status < 400) {
+          return { ok: true, status: fallback.status, body: fallback.body, data: fallback.body };
+        }
         return {
           ok: false,
-          error: messageOf(result.body),
-          status: result.status,
-          body: result.body,
+          error: `${officialMessage}；插件：${messageOf(fallback.body)}`,
+          status: fallback.status,
+          body: fallback.body,
         };
       }
-      // 渲染层 qqmusic / kugou 的封装取 data，body 保留给按原始响应取值的调用方
-      return { ok: true, status: result.status, body: result.body, data: result.body };
+    }
+    if (platform === "kuwo" || platform === "migu") {
+      const api = platform === "kuwo" ? callKuwo : callMigu;
+      try {
+        const result = await api(name, params);
+        // 渲染层 kuwo / migu 的封装取 data，body 保留原始响应
+        return { ok: true, status: result.status, body: result.body, data: result.body };
+      } catch (error) {
+        if (error instanceof PlatformRequestError) {
+          return { ok: false, error: error.message, status: error.status, body: error.body };
+        }
+        return { ok: false, error: errorMessage(error) };
+      }
     }
     if (platform !== "netease") {
       return { ok: false, error: `Android 暂不支持 ${platform}` };
@@ -189,7 +225,7 @@ export const createOnlineApisApi = (): ApisApi => {
   /**
    * 清空指定平台的登录态
    *
-   * 三个平台的会话都存在插件共享的 OkHttp 持久罐里（插件请求同样 useCookies），
+   * 五个平台的会话都存在插件共享的 OkHttp 持久罐里（插件请求同样 useCookies），
    * 原生 jar 支持按域清理，因此按平台清，退出一个平台不会把其他平台也一起登出。
    * 渲染层的 cookie 镜像只有网易云维护，其余平台没有镜像可清
    * @param platform - 音源平台

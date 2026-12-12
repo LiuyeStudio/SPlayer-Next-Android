@@ -1,22 +1,54 @@
 package com.splayer.next;
 
+import android.net.Uri;
 import android.os.Bundle;
+import android.util.Log;
 import android.view.View;
+import android.webkit.RenderProcessGoneDetail;
+import android.webkit.WebResourceRequest;
 import android.webkit.WebView;
 
 import androidx.activity.EdgeToEdge;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.BridgeWebViewClient;
+import com.getcapacitor.WebViewListener;
+import com.splayer.next.plugins.SplayerAudioCapturePlugin;
 import com.splayer.next.plugins.SplayerHttpPlugin;
 import com.splayer.next.plugins.SplayerLibraryPlugin;
 import com.splayer.next.plugins.SplayerLyricOverlayPlugin;
 import com.splayer.next.plugins.SplayerPlayerPlugin;
 import com.splayer.next.plugins.SplayerStorePlugin;
+import com.splayer.next.plugins.SplayerSystemPlugin;
+import com.splayer.next.plugins.SplayerWindowPlugin;
 
 public class MainActivity extends BridgeActivity {
+
+    private static final String TAG = "SplayerKeepalive";
+
+    /** 渲染进程重建的最小间隔，避免渲染进程反复崩溃时无限重建 */
+    private static final long RENDERER_RECREATE_MIN_INTERVAL_MS = 10_000L;
+
+    /** 参与安全区计算的插入类型：系统栏加刘海，沉浸式下刘海仍需让开 */
+    private static final int SAFE_AREA_INSETS =
+        WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout();
+
+    /** 渲染层是否要求隐藏系统栏，退到后台时临时恢复但保留这个要求 */
+    private boolean immersive;
+
+    /** 上次处理渲染进程死亡的时间戳 */
+    private long rendererGoneAt;
+
+    /** 渲染进程是否已经死亡，等回到前台再重建界面 */
+    private boolean rendererGone;
+
+    /** 界面是否处于前台可交互状态 */
+    private boolean resumed;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -26,10 +58,119 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(SplayerPlayerPlugin.class);
         registerPlugin(SplayerLibraryPlugin.class);
         registerPlugin(SplayerLyricOverlayPlugin.class);
+        registerPlugin(SplayerSystemPlugin.class);
+        registerPlugin(SplayerAudioCapturePlugin.class);
+        registerPlugin(SplayerWindowPlugin.class);
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
         observeSystemBarInsets();
         applyFixedTextZoom();
+        applyRendererPriority();
+        installRenderProcessGuard();
+        installExternalLinkGuard();
+    }
+
+    /**
+     * 外链兜底
+     * 说明：主框架一旦在同一个 WebView 里加载第三方页面，Vue 界面就被整页替换且返回键失效，
+     * 这里把所有主框架上的非本站 http(s) 导航交给系统浏览器，其余仍走 Capacitor 默认处理
+     */
+    private void installExternalLinkGuard() {
+        if (this.bridge == null) {
+            return;
+        }
+        Uri localUrl = Uri.parse(this.bridge.getLocalUrl());
+        String appHost = localUrl.getHost() != null ? localUrl.getHost() : "localhost";
+        this.bridge.setWebViewClient(new BridgeWebViewClient(this.bridge) {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                Uri target = request.getUrl();
+                if (!request.isForMainFrame() || !isExternalHttpUrl(target, appHost)) {
+                    return super.shouldOverrideUrlLoading(view, request);
+                }
+                SplayerSystemPlugin.openExternalUrl(MainActivity.this, target.toString());
+                // 无论系统浏览器是否拉起成功都要拦住，否则外链仍会占用主 WebView
+                return true;
+            }
+        });
+    }
+
+    /**
+     * 判断是否属于要交给系统浏览器的外链
+     * @param url - 待判定的地址
+     * @param appHost - App 自身页面的主机名（Android 为 localhost）
+     * @returns 主框架上的非本站 http(s) 地址为 true
+     */
+    private static boolean isExternalHttpUrl(Uri url, String appHost) {
+        String scheme = url.getScheme();
+        if (!"http".equals(scheme) && !"https".equals(scheme)) {
+            return false;
+        }
+        String host = url.getHost();
+        if (host == null) {
+            return false;
+        }
+        return !host.equals(appHost) && !"localhost".equals(host) && !"127.0.0.1".equals(host);
+    }
+
+    /**
+     * 渲染进程死亡兜底
+     * 说明：WebViewClient 的 onRenderProcessGone 不返回 true 时，Chromium 会把宿主进程当作已崩溃并直接杀掉，
+     * 用户的机器上表现为切到别的应用瞬间停播、通知栏按键失灵、再回来整页重载，这里接管事件并重建界面保住进程
+     */
+    private void installRenderProcessGuard() {
+        if (this.bridge == null) {
+            return;
+        }
+        this.bridge.addWebViewListener(new WebViewListener() {
+            @Override
+            public boolean onRenderProcessGone(WebView webView, RenderProcessGoneDetail detail) {
+                handleRenderProcessGone(detail != null && detail.didCrash());
+                return true;
+            }
+        });
+    }
+
+    /**
+     * 渲染进程死亡后的处置：记日志、标记待重建
+     * 说明：音频在服务里，界面死掉不该带走播放；不可见时先只标记，等回到前台再重建，
+     * 可见时立刻重建；渲染进程连续崩溃时按最小间隔跳过重建，避免无限重启
+     * @param didCrash - 渲染进程是否为崩溃退出（false 表示被系统回收）
+     */
+    private void handleRenderProcessGone(boolean didCrash) {
+        long now = System.currentTimeMillis();
+        this.rendererGone = true;
+        Log.w(TAG, "渲染进程已退出 didCrash=" + didCrash);
+        com.splayer.next.plugins.ProcessGuard.note(this, "渲染进程退出 didCrash=" + didCrash);
+        if (now - this.rendererGoneAt < RENDERER_RECREATE_MIN_INTERVAL_MS) {
+            return;
+        }
+        this.rendererGoneAt = now;
+        runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed() || !this.resumed) {
+                return;
+            }
+            rebuildRenderer();
+        });
+    }
+
+    /** 换掉死掉的 WebView，原生播放不受影响 */
+    private void rebuildRenderer() {
+        this.rendererGone = false;
+        recreate();
+    }
+
+    /**
+     * 不可见时允许系统回收渲染进程
+     * 说明：播放器在服务里，渲染进程只是界面；把它标成可牺牲，系统清理内存时先杀界面而不是整个进程，
+     * 代价是回到前台要重载一次页面，而播放不会中断
+     */
+    private void applyRendererPriority() {
+        WebView webView = this.bridge != null ? this.bridge.getWebView() : null;
+        if (webView == null) {
+            return;
+        }
+        webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true);
     }
 
     /**
@@ -47,10 +188,61 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onResume() {
         super.onResume();
+        this.resumed = true;
+        if (this.rendererGone) {
+            rebuildRenderer();
+            return;
+        }
+        // onPause 时为了不让桌面看到状态栏缺失已临时恢复，回到前台再按渲染层的要求隐藏
+        if (this.immersive) {
+            applySystemBarVisibility(true);
+        }
         // 页面可能重新加载过，回到前台时重新下发一次安全区
         WebView webView = this.bridge != null ? this.bridge.getWebView() : null;
         if (webView != null) {
             webView.post(() -> pushInsetVars(webView));
+        }
+    }
+
+    @Override
+    public void onPause() {
+        this.resumed = false;
+        // 退到后台先恢复系统栏，否则回到桌面或其他应用会看到状态栏消失
+        if (this.immersive) {
+            applySystemBarVisibility(false);
+        }
+        super.onPause();
+    }
+
+    /**
+     * 切换沉浸式：进入全屏播放页时隐藏状态栏与导航栏，退出时恢复
+     * 说明：渲染层的要求记在 immersive 上，系统栏可见性另行切换，避免退到后台恢复后回前台忘记隐藏
+     * @param hidden - 是否隐藏系统栏
+     */
+    public void setImmersive(boolean hidden) {
+        this.immersive = hidden;
+        applySystemBarVisibility(hidden);
+        View root = getWindow().getDecorView();
+        ViewCompat.requestApplyInsets(root);
+        WebView webView = this.bridge != null ? this.bridge.getWebView() : null;
+        if (webView != null) {
+            webView.post(() -> pushInsetVars(webView));
+        }
+    }
+
+    /**
+     * 改系统栏可见性，允许从屏幕边缘上滑临时唤出
+     * @param hidden - 是否隐藏
+     */
+    private void applySystemBarVisibility(boolean hidden) {
+        WindowInsetsControllerCompat controller =
+            WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+        controller.setSystemBarsBehavior(
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+        if (hidden) {
+            controller.hide(WindowInsetsCompat.Type.systemBars());
+        } else {
+            controller.show(WindowInsetsCompat.Type.systemBars());
         }
     }
 
@@ -62,8 +254,7 @@ public class MainActivity extends BridgeActivity {
     private void observeSystemBarInsets() {
         View root = getWindow().getDecorView();
         ViewCompat.setOnApplyWindowInsetsListener(root, (view, windowInsets) -> {
-            Insets bars = windowInsets.getInsets(
-                WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
+            Insets bars = windowInsets.getInsets(SAFE_AREA_INSETS);
             WebView webView = this.bridge != null ? this.bridge.getWebView() : null;
             if (webView != null) {
                 webView.post(() -> applyInsetVars(webView, bars));
@@ -79,8 +270,7 @@ public class MainActivity extends BridgeActivity {
      * @param bars - 系统栏与刘海插入值（单位 px）
      */
     private void applyInsetVars(WebView webView, Insets bars) {
-        Insets resolved =
-            bars.top == 0 && bars.bottom == 0 ? fallbackBarInsets() : bars;
+        Insets resolved = resolveBarInsets(bars);
         float density = getResources().getDisplayMetrics().density;
         int top = Math.round(resolved.top / density);
         int bottom = Math.round(resolved.bottom / density);
@@ -89,18 +279,24 @@ public class MainActivity extends BridgeActivity {
         webView.evaluateJavascript(js, null);
     }
 
+    /**
+     * 插入值兜底
+     * 说明：多数机型首帧拿不到 root insets，全 0 时按系统资源推算；
+     * 但沉浸式下全 0 是系统栏真的隐藏了，此时再兜底会在全屏播放页顶出一块空白
+     * @param bars - 系统栏与刘海插入值
+     * @returns 实际要写入 CSS 变量的插入值
+     */
+    private Insets resolveBarInsets(Insets bars) {
+        if (this.immersive || bars.top > 0 || bars.bottom > 0) {
+            return bars;
+        }
+        return fallbackBarInsets();
+    }
+
     /** 页面重新加载后用当前记录的插入值再下发一次 */
     private void pushInsetVars(WebView webView) {
-        View root = getWindow().getDecorView();
-        WindowInsetsCompat insets = ViewCompat.getRootWindowInsets(root);
-        Insets bars = null;
-        if (insets != null) {
-            bars = insets.getInsets(
-                WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
-        }
-        if (bars == null || (bars.top == 0 && bars.bottom == 0)) {
-            bars = fallbackBarInsets();
-        }
+        WindowInsetsCompat insets = ViewCompat.getRootWindowInsets(getWindow().getDecorView());
+        Insets bars = insets == null ? Insets.of(0, 0, 0, 0) : insets.getInsets(SAFE_AREA_INSETS);
         applyInsetVars(webView, bars);
     }
 

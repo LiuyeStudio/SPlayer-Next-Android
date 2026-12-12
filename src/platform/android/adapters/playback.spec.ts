@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createPinia, setActivePinia } from "pinia";
 import { ErrorCode } from "@shared/types/errors";
 
 /** 流媒体解析函数返回的真实地址与鉴权头 */
@@ -55,6 +56,13 @@ vi.mock("../plugins/http", () => ({
   httpPlugin: { request: vi.fn(), clearCookies: vi.fn() },
 }));
 
+// 原生预置下一项依赖完整 store（settings/status/media），单测里只关心适配器接线
+vi.mock("./nativeNextItem", () => ({
+  armNativeNextItem: vi.fn(),
+  clearNativeNextItem: vi.fn(),
+  installNativeNextItemWatchers: vi.fn(),
+}));
+
 /**
  * 取一份干净的播放 API
  *
@@ -69,6 +77,8 @@ const createApi = async () => {
 
 describe("Android 播放适配器的流媒体接线", () => {
   beforeEach(() => {
+    // 适配器会读写队列与状态 store，每个用例都给一份干净的 Pinia
+    setActivePinia(createPinia());
     vi.clearAllMocks();
     resolveStreamingPlaybackSource.mockResolvedValue(resolvedSource);
   });

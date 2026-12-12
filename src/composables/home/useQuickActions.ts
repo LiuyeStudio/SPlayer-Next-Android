@@ -46,30 +46,34 @@ export const useQuickActions = () => {
   /** 进入私人 FM */
   const playFm = useThrottleFn(() => enterFmMode(), 800);
 
-  /** 快捷入口列表 */
+  /** 快捷入口列表，requiresLogin 的入口只在登录态下展示 */
   const quickActions = computed(() => [
     {
       icon: IconDices,
       title: t("home.quickActions.luck.title"),
       desc: t("home.quickActions.luck.desc"),
+      requiresLogin: false,
       run: playLucky,
     },
     {
       icon: IconCalendarDays,
       title: t("home.quickActions.daily.title"),
       desc: t("home.quickActions.daily.desc"),
+      requiresLogin: true,
       run: () => router.push("/daily"),
     },
     {
       icon: IconHeart,
       title: t("home.quickActions.heartMode.title"),
       desc: t("home.quickActions.heartMode.desc"),
+      requiresLogin: true,
       run: playHeartMode,
     },
     {
       icon: IconRadio,
       title: t("home.quickActions.fm.title"),
       desc: t("home.quickActions.fm.desc"),
+      requiresLogin: true,
       run: playFm,
     },
   ]);

@@ -15,6 +15,10 @@ export interface NativePlayerStatus {
   volume: number;
   /** 当前曲目的 mediaId，用于丢弃过期事件 */
   token: string;
+  /** 原生当前媒体项的标识，队列推进后为新的曲目标识 */
+  currentMediaId?: string;
+  /** 已预置进队列的下一首标识 */
+  armedMediaId?: string;
 }
 
 /** 载入参数 */
@@ -93,6 +97,34 @@ export interface NativeNowPlayingInfo {
   liked: boolean;
 }
 
+/** 预置下一首参数，元数据用原始曲名而非歌词，避免切歌瞬间出现上一首歌词 */
+export interface NativeNextItemOptions {
+  /** 播放地址，支持本地文件路径与 http(s) */
+  url: string;
+  /** 请求头，流媒体鉴权需要 */
+  headers?: Record<string, string>;
+  /** 曲目标识，曲尾前进后即成为新的 token */
+  mediaId: string;
+  /** 标题 */
+  title: string;
+  /** 艺术家 */
+  artist: string;
+  /** 专辑名 */
+  album: string;
+  /** 时长毫秒 */
+  duration: number;
+  /** 原生可读取的封面地址 */
+  coverUrl?: string | null;
+}
+
+/** 预置播放窗口参数，顺序即原生连播顺序 */
+export interface NativeNextWindowOptions {
+  /** 按播放顺序排列的后续曲目 */
+  items: NativeNextItemOptions[];
+  /** 窗口是否覆盖完整一轮队列，覆盖时原生可按整表循环 */
+  loop: boolean;
+}
+
 /** 原生播放器插件，底层为 Media3 ExoPlayer + MediaSessionService */
 export interface SplayerPlayerPlugin {
   /** 载入曲目 */
@@ -128,6 +160,14 @@ export interface SplayerPlayerPlugin {
     url: string;
     headers?: Record<string, string>;
   }) => Promise<NativeTrackMeta>;
+  /** 预置播放窗口，曲尾由原生按顺序连播 */
+  setNextItems: (options: NativeNextWindowOptions) => Promise<void>;
+  /** 撤掉预置的播放窗口 */
+  clearNextItem: () => Promise<void>;
+  /** 同步循环模式，单曲循环交给播放器自己循环 */
+  setRepeatMode: (options: { mode: string }) => Promise<void>;
+  /** 同步淡入淡出时长，0 表示不做动画直接切换音量 */
+  setFadeDuration: (options: { duration: number }) => Promise<void>;
 }
 
 /** 原生播放器代理 */

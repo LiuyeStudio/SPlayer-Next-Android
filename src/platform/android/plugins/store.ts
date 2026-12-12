@@ -36,6 +36,11 @@ export interface SplayerStorePlugin {
   exitApp: () => Promise<void>;
   /** 读取系统栏安全区，单位 dp */
   getInsets: () => Promise<{ top: number; bottom: number }>;
+
+  /** 查询通知权限是否可用，不弹系统弹框 */
+  checkNotificationPermission: () => Promise<{ granted: boolean }>;
+  /** 申请通知权限，弹框结束后返回最新状态 */
+  requestNotificationPermission: () => Promise<{ granted: boolean }>;
 }
 
 /** 目录项信息 */

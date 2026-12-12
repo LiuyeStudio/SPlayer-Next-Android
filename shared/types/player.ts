@@ -255,6 +255,7 @@ export type PlayerEvent =
   | { type: "transition"; data: { active: boolean; mode: "crossfade" | "automix" } }
   | { type: "seekTo"; data: { position: number; requestId?: string } }
   | { type: "ended"; generation?: number }
+  | { type: "trackAdvanced"; data: { mediaId: string; repeat?: boolean } }
   | { type: "sourceError"; data: PlaybackFailure }
   | { type: "play" }
   | { type: "pause" }
@@ -398,6 +399,17 @@ export interface PlayerApi {
   getVolume: () => Promise<IpcResponse<number>>;
   /** 获取播放状态快照 */
   getStatus: () => Promise<IpcResponse<PlayerStatus>>;
+  /**
+   * 页面重载后接管仍在运行的原生播放会话，桌面端不实现
+   * @returns 接管到的状态，原生没有可接管的会话时返回 null
+   */
+  adoptNativeSession?: () => Promise<PlayerStatus | null>;
+  /**
+   * 读取曲目详情（内嵌歌词与同名歌词文件），供界面重建后恢复歌词
+   * @param track - 当前曲目
+   * @returns 曲目详情，远程曲目或读取失败时返回 null
+   */
+  readTrackDetail?: (track: Track) => Promise<TrackDetail | null>;
   /**
    * 更新 Android 通知栏歌词，桌面端不实现
    * @param payload - 当前歌词行与紧随其后的一条歌词，无歌词时都为空串

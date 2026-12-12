@@ -6,6 +6,7 @@ import type { DropdownMenuItem } from "@/components/ui/SDropdownMenu.vue";
 import { can } from "@/platform/capabilities";
 import { useUserStore } from "@/stores/user";
 import SongList from "@/components/list/SongList.vue";
+import { useBatchToggle } from "@/composables/useBatchToggle";
 import { formatFileSize } from "@/utils/format";
 import * as player from "@/core/player";
 import IconLucideRefreshCw from "~icons/lucide/refresh-cw";
@@ -17,8 +18,11 @@ import IconLucideCloudUpload from "~icons/lucide/cloud-upload";
 const { t } = useI18n();
 const user = useUserStore();
 
-/** 云盘上传能力是否可用，移动端为 false */
-const cloudAvailable = can("cloudUpload");
+/** 云盘数据能力（列表、删除、歌曲纠错），移动端同样走网易云 weapi */
+const cloudDriveAvailable = can("cloudDrive");
+
+/** 云盘上传能力，移动端缺少原生二进制上传通道 */
+const cloudUploadAvailable = can("cloudUpload");
 
 const playbackContext = computed<PlaybackContext>(() => ({
   originId: "cloud",
@@ -54,12 +58,13 @@ const songListRef = shallowRef<InstanceType<typeof SongList> | null>(null);
 
 const moreMenuItems = computed<DropdownMenuItem[]>(() => [
   { key: "refresh", label: t("common.refreshCache"), icon: markRaw(IconLucideRefreshCw) },
-  { key: "batch", label: t("songList.batch.manage"), icon: markRaw(IconLucideListChecks) },
 ]);
+
+/** 顶栏批量管理按钮：进入 / 退出多选 */
+const { batchActive, toggleBatch } = useBatchToggle(songListRef);
 
 const handleMoreMenu = (key: string): void => {
   if (key === "refresh") user.ensureCloud(true);
-  else if (key === "batch") songListRef.value?.enterBatch();
 };
 
 watch(
@@ -74,7 +79,7 @@ watch(
 <template>
   <div class="s-safe-page flex flex-col h-full">
     <!-- 顶栏 -->
-    <div v-if="cloudAvailable" class="shrink-0 px-5 pb-2 lt-compact:px-4">
+    <div v-if="cloudDriveAvailable" class="shrink-0 px-5 pb-2 lt-compact:px-4">
       <div class="flex items-center justify-between mt-2 mb-4">
         <div
           class="flex items-baseline gap-4 min-w-0 lt-compact:flex-col lt-compact:items-start lt-compact:gap-1"
@@ -120,6 +125,7 @@ watch(
             <span class="lt-compact:sr-only">{{ t("common.playAll") }}</span>
           </SButton>
           <SButton
+            v-if="cloudUploadAvailable"
             variant="secondary"
             round
             :disabled="!user.isLoggedIn"
@@ -128,7 +134,27 @@ watch(
             <template #icon>
               <IconLucideCloudUpload />
             </template>
-            {{ t("cloud.upload.button") }}
+            <span class="lt-compact:sr-only">{{ t("cloud.upload.button") }}</span>
+          </SButton>
+          <span v-else class="text-xs text-on-surface-variant/40">
+            {{ t("cloud.upload.unavailable") }}
+          </span>
+          <SButton
+            data-batch-toggle
+            variant="secondary"
+            circle
+            :type="batchActive ? 'primary' : 'default'"
+            :aria-pressed="batchActive"
+            :title="batchActive ? t('songList.batch.exitSelection') : t('songList.batch.manage')"
+            :aria-label="
+              batchActive ? t('songList.batch.exitSelection') : t('songList.batch.manage')
+            "
+            :disabled="!user.isLoggedIn"
+            @click="toggleBatch"
+          >
+            <template #icon>
+              <IconLucideListChecks />
+            </template>
           </SButton>
           <SDropdownMenu :items="moreMenuItems" align="start" @select="handleMoreMenu">
             <template #trigger>
@@ -145,7 +171,7 @@ watch(
           :placeholder="t('common.search')"
           clearable
           round
-          class="w-40 focus-within:w-56"
+          class="w-40 focus-within:w-56 lt-compact:w-0 lt-compact:min-w-0 lt-compact:flex-1 lt-compact:max-w-40"
           data-search-input
         >
           <template #prefix>
@@ -156,9 +182,9 @@ watch(
     </div>
     <!-- 列表 -->
     <Transition name="fade" mode="out-in" :duration="150">
-      <!-- 云盘能力不可用：保留页面并提示 -->
+      <!-- 云盘数据能力不可用：保留页面并提示 -->
       <CapabilityUnavailable
-        v-if="!cloudAvailable"
+        v-if="!cloudDriveAvailable"
         key="capability"
         :hint="t('capability.onlineHint')"
       />

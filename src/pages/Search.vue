@@ -76,7 +76,7 @@ const builtinPlatformTabs = computed<BuiltinPlatformTab[]>(() => {
 /**
  * 平台 tab：内置平台与插件音源平铺在同一层
  *
- * 只要存在任一可选平台就渲染选择器，不再以数量大于 1 为前提；
+ * 只有脚本自己声明了搜索的音源才生成插件 tab，其余音源不参与平台列表；
  * 插件未就绪时由 store 的 knownSources 快照兜底，选择器不会整块消失
  */
 const platformTabs = computed<PlatformTab[]>(() =>

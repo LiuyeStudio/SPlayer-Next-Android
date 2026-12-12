@@ -198,7 +198,8 @@ const isSwatchActive = (swatch: string): boolean => {
 </script>
 
 <template>
-  <div class="inline-flex items-center gap-2">
+  <!-- 控件列按内容撑开，极端窄屏下仍允许整体收缩，避免色块与输入框溢出到副标题或卡片外 -->
+  <div class="inline-flex min-w-0 max-w-full items-center gap-2">
     <SPopover :side-offset="8" align="end">
       <template #trigger>
         <div
@@ -282,7 +283,7 @@ const isSwatchActive = (swatch: string): boolean => {
       </div>
     </SPopover>
 
-    <div class="w-40">
+    <div class="w-40 min-w-0">
       <SInput
         v-model="textInput"
         :disabled="disabled"

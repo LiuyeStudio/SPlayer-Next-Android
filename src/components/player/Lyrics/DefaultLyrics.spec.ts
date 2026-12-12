@@ -209,3 +209,76 @@ describe("默认歌词引擎配置同步", () => {
     }
   });
 });
+
+describe("默认歌词引擎手动拖动", () => {
+  beforeEach(() => {
+    pendingFrames.length = 0;
+    vi.stubGlobal("requestAnimationFrame", (frame: FrameRequestCallback) => {
+      pendingFrames.push(frame);
+      return pendingFrames.length;
+    });
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+  });
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  /**
+   * 构造只带触点纵坐标的触摸事件
+   * @param type - 事件类型
+   * @param clientY - 触点纵坐标（像素）
+   * @returns 可直接派发到歌词容器的触摸事件
+   */
+  const makeTouchEvent = (type: string, clientY: number): Event => {
+    const event = new Event(type, { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "touches", { value: [{ clientX: 0, clientY }] });
+    return event;
+  };
+
+  it("拖动位移与手指 1:1 跟随，松手后立即停止", async () => {
+    const wrapper = mount(DefaultLyrics, {
+      props: {
+        lyricLines: [
+          makeLine("一", 1000, 2000),
+          makeLine("二", 2000, 3000),
+          makeLine("三", 3000, 4000),
+        ],
+      },
+      global: lyricGlobals,
+    });
+    try {
+      await flushPromises();
+      let stamp = 0;
+      /** 驱动引擎的一帧动画 */
+      const frame = (): void => {
+        stamp += 1;
+        runFrames([stamp * 16]);
+      };
+      for (let index = 0; index < 3; index++) frame();
+
+      /**
+       * 读取指定歌词行当前写入的纵向位移
+       * @param index - 歌词行下标
+       * @returns 行内联 transform 的 translateY 分量（像素）
+       */
+      const lineY = (index: number): number => {
+        const style = wrapper.findAll(".lp-line")[index].attributes("style") ?? "";
+        const match = /translateY\((-?[\d.]+)px\)/.exec(style);
+        return match ? Number(match[1]) : Number.NaN;
+      };
+
+      const container = wrapper.get(".lp-root").element;
+      const before = lineY(1);
+      container.dispatchEvent(makeTouchEvent("touchstart", 500));
+      container.dispatchEvent(makeTouchEvent("touchmove", 400));
+      frame();
+      const dragged = lineY(1);
+      expect(before - dragged).toBeCloseTo(100, 0);
+
+      container.dispatchEvent(new Event("touchend", { bubbles: true }));
+      for (let index = 0; index < 5; index++) frame();
+      expect(lineY(1)).toBe(dragged);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+});

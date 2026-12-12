@@ -1,17 +1,14 @@
 <div align="center">
 
-<img alt="SPlayer-Next logo" width="120" height="120" src="public/icons/favicon.png" />
+<img alt="SPlayer-Next" width="120" height="120" src="public/icons/favicon.png" />
 
-<h2>SPlayer-Next</h2>
+<h2>SPlayer-Next for Android</h2>
 
-<p>🎵 Cross-platform desktop music player with rich lyric support and wide audio format compatibility.</p>
+<p>A music player for Android built around lyrics.</p>
 
-<p>Successor to <a href="https://github.com/SPlayer-Dev/SPlayer">SPlayer</a>.</p>
-
-[![Stars](https://img.shields.io/github/stars/SPlayer-Dev/SPlayer-Next?style=flat)](https://github.com/SPlayer-Dev/SPlayer-Next/stargazers)
-[![Release](https://img.shields.io/github/v/release/SPlayer-Dev/SPlayer-Next)](https://github.com/SPlayer-Dev/SPlayer-Next/releases)
-[![License](https://img.shields.io/github/license/SPlayer-Dev/SPlayer-Next)](https://github.com/SPlayer-Dev/SPlayer-Next/blob/main/LICENSE)
-[![Issues](https://img.shields.io/github/issues/SPlayer-Dev/SPlayer-Next)](https://github.com/SPlayer-Dev/SPlayer-Next/issues)
+[![Release](https://img.shields.io/github/v/release/LiuyeStudio/SPlayer-Next-Android)](https://github.com/LiuyeStudio/SPlayer-Next-Android/releases)
+[![License](https://img.shields.io/github/license/LiuyeStudio/SPlayer-Next-Android)](https://github.com/LiuyeStudio/SPlayer-Next-Android/blob/main/LICENSE)
+[![Stars](https://img.shields.io/github/stars/LiuyeStudio/SPlayer-Next-Android)](https://github.com/LiuyeStudio/SPlayer-Next-Android/stargazers)
 
 **English** | [简体中文](./README.zh-CN.md)
 
@@ -21,86 +18,130 @@
 
 ## Features
 
-- 🎵 **Broad format support** — MP3, FLAC, WAV, AAC, OGG, APE, and more, decoded via FFmpeg
-- 📝 **Rich lyrics** — LRC / QRC / YRC / TTML, word-by-word highlighting and translations, with desktop, dynamic-island, and taskbar lyric windows
-- 🌐 **Streaming servers** — Subsonic / Navidrome / Jellyfin / Emby (multi-server, auto-connect)
-- 🖥️ **Cross-platform** — Windows / macOS / Linux
-- 🎚️ **Audio spectrum** — real-time FFT visualization
-- 🏷️ **Metadata editing** — edit local track tags and cover art
-- ⬇️ **Downloads** — built-in download manager
-- 🎧 **System media integration** — Windows SMTC / Linux MPRIS / macOS Now Playing + Discord RPC
-- ⚡ **High-performance audio engine** — FFmpeg + Rust
-- 🎨 **Adaptive theming** — cover-based colors, Light / Dark / Auto
-- 📈 **Last.fm scrobbling**
+### Playback
 
-## Development
+- Media3 / ExoPlayer playback with a real `MediaSession`, so the system lock screen, notification, Bluetooth controls and Android Auto-style surfaces all work
+- Background playback with a foreground service; playback survives the app being backgrounded or its WebView being reclaimed
+- Notification media controls, playlist-aware next/previous, configurable skip behavior
+- Volume/speed/pitch, sleep timer, play-mode (list / single / shuffle), playback history
 
-### Requirements
+### Lyrics
 
-- **Node.js** >= 22
-- **pnpm** >= 10
-- **Rust toolchain** (required to build the native modules; see below)
+- LRC, enhanced LRC, QRC, YRC and TTML; word-by-word highlighting with translations
+- Local sidecar `.lrc` / embedded lyrics / online lyrics, with per-track offset
+- **Desktop lyric overlay** — a floating, draggable, lockable lyric window that sits on top of other apps, supports horizontal and vertical layouts, font scaling, colors and stroke, auto-scroll for long lines, and smooth line transitions
+- Notification lyric (lyric-as-title mode)
 
-### Native Modules
+### Library
 
-Core performance features are powered by Rust-based native modules:
+- MediaStore scanning with incremental updates, folder browsing, album/artist views
+- Local playlists stored in SQLite, favorites, play counts
+- Cover art from tags, with a size-aware thumbnail cache
 
-| Module          | Description                                                                        |
-| --------------- | ---------------------------------------------------------------------------------- |
-| `audio-engine`  | High-performance audio decoding (FFmpeg), playback, FFT spectrum, cover extraction |
-| `media-ctrl`    | System media controls + Discord Rich Presence                                      |
-| `taskbar-lyric` | Native Windows taskbar lyric rendering                                             |
+### Streaming
 
-`pnpm dev` and `pnpm build` compile the native modules automatically. To skip them (e.g. when working only on the UI), set `SKIP_NATIVE_BUILD=true`.
+- Subsonic family (Navidrome / OpenSubsonic / Airsonic / Gonic / LMS), Jellyfin and Emby
+- Server-side search, playlists, favorites and scrobbling; credentials encrypted with Android Keystore-backed storage
+- Indexes synced into SQLite, atomic snapshot swap so a failed sync never wipes your library
 
-### Getting Started
+### Online music
+
+- NetEase Cloud Music, QQ Music, Kugou, Kuwo and Migu through the plugin platform layer
+- Login (QR / phone / cookie import), search, album/artist/playlist browsing, daily recommendations
+- Platform capabilities differ on Android — see [docs/android/platforms.md](docs/android/platforms.md)
+
+### Recognition
+
+- "Listen and identify" the current track or the microphone, then match against an online fingerprint service
+- Desktop audio capture (Android 10+) or built-in microphone
+
+### Other
+
+- Declarative settings schema, light/dark themes with Material 3 color roles
+- Plugin system for online sources and scripts
+- Toast/update-check, external links, downloads with quality selection
+
+## Requirements
+
+- Android 8.0 (API 26) or newer
+- Android 10 (API 29) or newer for desktop-audio capture in recognition
+- Notification permission (Android 13+) for media controls
+- Battery optimization exemption recommended on Chinese OEM ROMs, otherwise aggressive process killers may stop background playback
+
+## Install
+
+Download the latest APK from [Releases](https://github.com/LiuyeStudio/SPlayer-Next-Android/releases) and install it. The APK is signed with the project release key; sideloading requires allowing installs from unknown sources.
+
+## Build from source
+
+Prerequisites: Node.js 20+, pnpm, JDK 21, Android SDK with platform 37 and build-tools, Gradle 9.
 
 ```bash
-# 1. Install dependencies
 pnpm install
 
-# 2. Start the dev app (builds native modules in debug, then launches Electron)
-pnpm dev
+# web assets + Capacitor sync
+pnpm android:build        # vite build --config vite.config.android.ts
+pnpm android:sync         # build + cap sync android
+
+# debug
+cd android && ./gradlew :app:assembleDebug
+
+# release (needs android/keystore.properties)
+cd android && ./gradlew :app:assembleRelease
 ```
 
-### Building
+`android/keystore.properties` (not committed) must define `storeFile`, `storePassword`, `keyAlias`, `keyPassword`; see `android/keystore.properties.example`.
+
+Useful checks:
 
 ```bash
-pnpm build         # Full build: clean → native → typecheck → electron-vite
-
-pnpm build:win     # Package for Windows
-pnpm build:mac     # Package for macOS
-pnpm build:linux   # Package for Linux (AppImage / deb / rpm / tar.gz / pacman)
+pnpm typecheck            # tsc + vue-tsc
+pnpm lint                 # eslint
+pnpm test                 # node tests + vitest
 ```
 
-> By default a build targets the current architecture only. Cross-compilation is not supported.
+## Project structure
 
-### Other Scripts
-
-```bash
-pnpm typecheck        # tsc + vue-tsc (node + web targets)
-pnpm lint             # ESLint
-pnpm format           # Prettier
-pnpm build:native     # Build the Rust native modules only (add `--dev` for debug)
 ```
+src/                     Vue 3 renderer (pages, components, stores, services)
+  platform/android/      Android adapters implementing the shared interfaces
+android/app/src/main/    Kotlin side: Capacitor plugins, ExoPlayer session,
+                         lyric overlay window, MediaStore library, streaming
+shared/                  Cross-process types, defaults, contracts
+docs/android/            Architecture, playback, library, streaming, player UI notes
+tools/probe/             Local device inspection helpers (not part of the app)
+```
+
+The renderer is plain Vue 3; everything platform-specific (playback, library, streaming
+transport, lyric overlay, recognition capture) is injected through `src/platform/android/`
+adapters and Capacitor plugins, so shared services stay platform-agnostic.
+
+## Documentation
+
+Android-specific design notes live in [docs/android](docs/android) — start with
+[architecture.md](docs/android/architecture.md), then [playback.md](docs/android/playback.md),
+[library.md](docs/android/library.md), [streaming.md](docs/android/streaming.md) and
+[player-ui.md](docs/android/player-ui.md).
+
+## Contributing
+
+- Comments and commit messages follow the repository conventions (Chinese summary in
+  Conventional Commits, e.g. `fix: 修复后台切歌后歌词不刷新`)
+- Run `pnpm typecheck`, `pnpm lint`, `pnpm test` and Prettier before committing
+- New native capability: add a Capacitor plugin under `android/app/src/main/java/com/splayer/next/plugins/`
+  and a matching adapter in `src/platform/android/`
 
 ## Acknowledgements
 
-Special thanks to the open-source projects that make SPlayer-Next possible:
+Thanks to the original [SPlayer](https://github.com/SPlayer-Dev/SPlayer) and
+[SPlayer-Next](https://github.com/SPlayer-Dev/SPlayer-Next) projects for the design,
+interface work and lyric engine ideas this app started from.
 
-- [applemusic-like-lyrics](https://github.com/Steve-xmh/applemusic-like-lyrics) — Apple Music-style lyrics display component library
-- [NeteaseCloudMusicApiEnhanced](https://github.com/neteasecloudmusicapienhanced/api-enhanced) — NetEase Cloud Music API (backup + enhanced)
+This app is maintained as its own line of development: it adds Android-specific features and
+may behave differently from upstream. Upstream releases are **not** merged automatically — new
+features and fixes land here on their own schedule, so what ships upstream will not necessarily
+appear in this app.
 
 ## License
 
-This project is licensed under the [GNU Affero General Public License v3.0 (AGPL-3.0)](https://www.gnu.org/licenses/agpl-3.0.html).
-
-- **Modification & distribution:** any modification or distribution must also be released under **AGPL-3.0**, with the complete source code provided.
-- **Derivative works:** must adopt **AGPL-3.0** as well, and must retain this project's license and copyright notice in an appropriate place.
-- **Attribution:** the original author and copyright information must be preserved. You may add your own notice for a derivative work, but you must not remove or alter the original.
-- **Commercial use:** if used for sale or any other for-profit purpose, the source code and a link to the original project must be provided. Because this project relies on third-party services, commercial use may carry legal risk.
-- **No warranty:** the software is provided "as is", without warranty of any kind, as described in the AGPL-3.0.
-
-## Disclaimer
-
-This project is intended for personal learning and research only, and must not be used for commercial or unlawful purposes. Some features rely on third-party APIs; users are solely responsible for ensuring their use complies with the relevant laws, regulations, and service agreements. The authors accept no liability for any direct or indirect consequences arising from the use of this project.
+See [LICENSE](LICENSE).

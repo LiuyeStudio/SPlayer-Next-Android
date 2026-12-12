@@ -2,30 +2,34 @@
 import { useSettingsStore } from "@/stores/settings";
 import { CURRENT_AGREEMENT_VERSION } from "@shared/constants/agreement";
 import WindowControls from "@/components/layout/WindowControls.vue";
-import StepWelcome from "@/components/onboarding/StepWelcome.vue";
-import StepPreferences from "@/components/onboarding/StepPreferences.vue";
-import StepAgreement from "@/components/onboarding/StepAgreement.vue";
+import StepLanguage from "@/components/onboarding/StepLanguage.vue";
+import StepAppearance from "@/components/onboarding/StepAppearance.vue";
+import StepPermissions from "@/components/onboarding/StepPermissions.vue";
 import StepLibrary from "@/components/onboarding/StepLibrary.vue";
-import StepStreaming from "@/components/onboarding/StepStreaming.vue";
-import StepHotkeys from "@/components/onboarding/StepHotkeys.vue";
+import StepLogin from "@/components/onboarding/StepLogin.vue";
+import StepAgreement from "@/components/onboarding/StepAgreement.vue";
 
 const { t } = useI18n();
 const router = useRouter();
 const settings = useSettingsStore();
 
+/** 六步引导：语言、外观、权限、音乐库、账号、协议 */
 const STEPS = [
-  { key: "welcome", component: StepWelcome },
-  { key: "agreement", component: StepAgreement },
-  { key: "preferences", component: StepPreferences },
+  { key: "language", component: StepLanguage },
+  { key: "appearance", component: StepAppearance },
+  { key: "permissions", component: StepPermissions },
   { key: "library", component: StepLibrary },
-  { key: "streaming", component: StepStreaming },
-  { key: "hotkeys", component: StepHotkeys },
+  { key: "login", component: StepLogin },
+  { key: "agreement", component: StepAgreement },
 ] as const;
 
 const currentIndex = ref(0);
 const direction = ref<"forward" | "backward">("forward");
 
 const currentStep = computed(() => STEPS[currentIndex.value]);
+
+/** 进度条填充宽度与右侧 n / 6 同源，避免分段权重与数字对不上 */
+const progressPercent = computed(() => `${((currentIndex.value + 1) / STEPS.length) * 100}%`);
 const isFirst = computed(() => currentIndex.value === 0);
 const isLast = computed(() => currentIndex.value === STEPS.length - 1);
 
@@ -72,18 +76,10 @@ const complete = async (): Promise<void> => {
     >
       <div class="w-full max-w-2xl flex-1 min-h-0 flex flex-col">
         <header class="flex items-center gap-4 mb-8 shrink-0">
-          <div class="flex-1 flex items-center gap-1.5">
-            <span
-              v-for="(step, index) in STEPS"
-              :key="step.key"
-              class="h-1.5 rounded-full transition-all duration-300"
-              :class="
-                index === currentIndex
-                  ? 'flex-2 bg-primary'
-                  : index < currentIndex
-                    ? 'flex-1 bg-primary/60'
-                    : 'flex-1 bg-on-surface/12'
-              "
+          <div class="flex-1 min-w-0 h-1.5 overflow-hidden rounded-full bg-on-surface/12">
+            <div
+              class="h-full rounded-full bg-primary transition-[width] duration-300 ease-out"
+              :style="{ width: progressPercent }"
             />
           </div>
           <span class="text-xs text-on-surface-variant/50 tabular-nums shrink-0">
@@ -96,9 +92,10 @@ const complete = async (): Promise<void> => {
             <component
               :is="currentStep.component"
               :key="currentStep.key"
-              :loading="completing"
+              v-bind="isLast ? { loading: completing } : {}"
               @next="goNext"
               @back="goBack"
+              @skip="goNext"
             />
           </Transition>
         </div>

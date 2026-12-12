@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { getContributors, type Contributor } from "@/apis/github";
+import { getContributors, getLatestRelease, type Contributor } from "@/apis/github";
 import { useCopyText } from "@/composables/useCopyText";
+import { toast } from "@/composables/useToast";
 import { updateSection } from "@/settings/sections/update";
 import { useUpdateStore } from "@/stores/update";
 import { can, platform } from "@/platform/capabilities";
 import { openExternal } from "@/utils/url";
+import { compareVersion } from "@/utils/version";
 import {
   APP_VERSION,
   REPO_URL,
@@ -45,11 +47,43 @@ const osInfo = window.api.system.osInfo;
 /** 是否运行在 WebView 外壳（Android），此时 versions 为占位值 */
 const isWebViewShell = platform === "android" || versions.electron === "capacitor";
 
-/** 检查更新中 */
-const checking = computed(() => update.phase === "checking");
+/** 轻量检查进行中，用于压制重复点击 */
+const checkingRelease = ref(false);
 
-/** 打开日志目录 */
-const handleOpenLogs = (): void => void window.api.system.openLogsDir();
+/** 检查更新中：主进程更新服务与 GitHub 比对都算 */
+const checking = computed(() => update.phase === "checking" || checkingRelease.value);
+
+/**
+ * 检查更新
+ *
+ * 桌面端有主进程更新服务；Android 没有，直接比对 GitHub Releases，
+ * 因此按能力分流而不是在 store 里塞两套实现
+ */
+const handleCheckUpdate = async (): Promise<void> => {
+  if (can("autoUpdate")) {
+    update.checkManually();
+    return;
+  }
+  checkingRelease.value = true;
+  try {
+    const release = await getLatestRelease(REPO_URL);
+    if (!release) {
+      toast.error(t("settings.about.updateFailed"));
+      return;
+    }
+    if (compareVersion(release.version, APP_VERSION) <= 0) {
+      toast.success(t("settings.about.updateLatest"));
+      return;
+    }
+    toast.warning(t("settings.about.updateFound", { version: release.version }), {
+      duration: 8000,
+      closable: true,
+      action: { label: t("settings.about.openRelease"), onClick: () => openExternal(release.url) },
+    });
+  } finally {
+    checkingRelease.value = false;
+  }
+};
 
 interface EnvItem {
   label: string;
@@ -159,40 +193,37 @@ onMounted(async () => {
         variant="settings"
         :bordered="false"
         radius="xl"
-        class="animate-slide-in-item flex flex-wrap items-center gap-4"
+        class="animate-slide-in-item flex flex-col gap-4"
         :style="itemStyle(1)"
       >
-        <SLogo :size="34" />
-        <div class="flex items-center gap-2 mr-auto">
-          <span class="text-lg font-logo text-on-surface">{{ REPO_NAME }}</span>
-          <STag type="primary" size="small" round>v{{ APP_VERSION }}</STag>
-          <STag v-if="IS_APPX" type="primary" size="small" round>
-            {{ t("settings.storeVersion") }}
-          </STag>
+        <div class="flex items-center gap-4">
+          <SLogo :size="34" />
+          <div class="flex min-w-0 flex-wrap items-center gap-2">
+            <span class="text-lg font-logo text-on-surface">{{ REPO_NAME }}</span>
+            <STag type="primary" size="small" round>v{{ APP_VERSION }}</STag>
+            <STag v-if="IS_APPX" type="primary" size="small" round>
+              {{ t("settings.storeVersion") }}
+            </STag>
+          </div>
         </div>
-        <div class="flex items-center gap-2">
-          <SButton
-            v-if="can('autoUpdate')"
-            variant="secondary"
-            :loading="checking"
-            :disabled="['checking', 'cancelling', 'installing'].includes(update.phase)"
-            @click="update.checkManually()"
-          >
-            <template #icon><IconLucideRefreshCw /></template>
-            {{
-              IS_APPX
-                ? t("update.goStore")
-                : update.hasUpdate
-                  ? t("settings.about.newVersion")
-                  : checking
-                    ? t("settings.about.checking")
-                    : t("settings.about.checkUpdate")
-            }}
-          </SButton>
-          <SButton variant="secondary" @click="handleOpenLogs">
-            {{ t("settings.about.openLogs") }}
-          </SButton>
-        </div>
+        <SButton
+          block
+          variant="secondary"
+          :loading="checking"
+          :disabled="checking || ['cancelling', 'installing'].includes(update.phase)"
+          @click="handleCheckUpdate"
+        >
+          <template #icon><IconLucideRefreshCw /></template>
+          {{
+            IS_APPX
+              ? t("update.goStore")
+              : update.hasUpdate
+                ? t("settings.about.newVersion")
+                : checking
+                  ? t("settings.about.checking")
+                  : t("settings.about.checkUpdate")
+          }}
+        </SButton>
       </SCard>
     </section>
     <SettingsSection

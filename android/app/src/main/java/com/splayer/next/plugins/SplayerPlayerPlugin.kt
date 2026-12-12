@@ -1,16 +1,19 @@
 package com.splayer.next.plugins
 
 import android.Manifest
-import android.app.ActivityManager
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import androidx.media3.common.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.media.MediaMetadataRetriever
 import android.media.audiofx.Equalizer
 import android.media.audiofx.LoudnessEnhancer
@@ -22,6 +25,8 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.util.Log
+import androidx.core.app.NotificationCompat
+import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -35,6 +40,7 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.session.CommandButton
+import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
@@ -65,6 +71,7 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.json.JSONObject
 
 /**
  * 原生播放事件出口
@@ -92,6 +99,14 @@ internal object SplayerPlayerBridge {
     var service: SplayerPlaybackService? = null
 
     /**
+     * 淡入淡出时长，单位毫秒，0 表示播放与暂停直接切换
+     *
+     * 放在桥接单例而不是服务里：渲染层启动时就会下发这个设置，为存一个数字去绑定服务会顺带拉起前台通知
+     */
+    @Volatile
+    var fadeDurationMs: Long = 0L
+
+    /**
      * 推送事件
      * @param event - 事件名
      * @param payload - 事件负载
@@ -100,6 +115,19 @@ internal object SplayerPlayerBridge {
         sink?.emit(event, payload)
     }
 }
+
+/**
+ * 预置窗口里的一首曲目
+ *
+ * 音源地址与鉴权头由渲染层解析好再交过来：原生侧不掌握队列真值，
+ * 冻结期间只能按这份清单逐首前进
+ */
+class NextWindowItem(
+    val url: String,
+    val headers: Map<String, String>,
+    val mediaId: String,
+    val metadata: MediaMetadata,
+)
 
 /**
  * 前台播放服务
@@ -133,14 +161,23 @@ class SplayerPlaybackService : MediaSessionService() {
         /** 自定义会话指令：收藏当前曲目 */
         const val ACTION_TOGGLE_LIKE = "com.splayer.next.action.TOGGLE_LIKE"
 
-        /** 通知栏歌词的刷新间隔，逐字歌词按行推送，合并到这个节奏足够跟手且不会闪烁 */
-        private const val NOTIFICATION_REFRESH_INTERVAL_MS = 500L
+        /** 播放通知的通道与 id，占位前台通知与正式播放通知共用，正式通知出现时原地覆盖 */
+        private const val PLAYBACK_CHANNEL_ID = "splayer_playback"
 
-        /** 通知栏歌词行最大字符数，超出截断，避免把通知栏挤满 */
+        /** 播放通知 id */
+        private const val PLAYBACK_NOTIFICATION_ID = 1001
+
+        /** 服务侧日志标签，与 logcat 里现存的服务日志保持一致 */
+        private const val TAG_SERVICE = "SplayerPlaybackService"
+
+        /** 通知栏歌词行最大字符数，超出截断，避免把通知栏挤坏 */
         private const val LYRIC_TEXT_LIMIT = 40
 
-        /** 需要向控制器声明的自定义指令，通知栏按钮据此出现在会话里 */
+        /** 需要向控制器声明的自定义指令，通知栏按钮据此出现在会话上 */
         private val CUSTOM_SESSION_ACTIONS = listOf(ACTION_PREVIOUS, ACTION_NEXT, ACTION_TOGGLE_LIKE)
+
+        /** 淡入淡出的推进步长，12ms 一步，200ms 的默认时长约 16 步 */
+        private const val FADE_STEP_MS = 12L
     }
 
     /** 播放器实例，服务销毁时释放 */
@@ -157,9 +194,6 @@ class SplayerPlaybackService : MediaSessionService() {
     @Volatile
     private var lyricNextLine: String = ""
 
-    /** 是否已排队一次通知重绘，用于把高频歌词推送合并成一次刷新 */
-    private var notificationRefreshPending = false
-
     /** 通知正文用的歌词文本：首句还没开始时用下一条占位，避免正文只剩歌手 */
     private val notificationLyric: String
         get() = if (lyricLine.isNotEmpty()) lyricLine else lyricNextLine
@@ -172,8 +206,19 @@ class SplayerPlaybackService : MediaSessionService() {
     @Volatile
     private var likedCurrent: Boolean = false
 
+    /** 曲目原始元数据，歌词标题模式下以它为基准派生，开关关闭后据此还原 */
+    @Volatile
+    private var baseMetadata: MediaMetadata = MediaMetadata.EMPTY
+
+    /** MediaSession 当前读到的元数据，与元数据替身里那份保持一致，用来判断是否需要换替身 */
+    @Volatile
+    private var sessionMetadata: MediaMetadata = MediaMetadata.EMPTY
+
     /** 系统均衡器，跟随播放会话 id 创建 */
     private var equalizer: Equalizer? = null
+
+    /** 均衡器所挂的音频会话标识，会话变化后旧效果器必须重建 */
+    private var equalizerSessionId: Int = C.AUDIO_SESSION_ID_UNSET
 
     /** 前置增益，ExoPlayer 没有独立的前置放大环节，用响度增强近似 */
     private var loudness: LoudnessEnhancer? = null
@@ -184,6 +229,18 @@ class SplayerPlaybackService : MediaSessionService() {
     /** 当前载入批次标识，随事件一起下发，渲染层据此丢弃过期推送 */
     private var currentToken: String = ""
 
+    /** 已预置进队列的后续曲目标识，顺序即播放顺序，非空时原生可以在曲尾自行前进 */
+    private var armedMediaIds: List<String> = emptyList()
+
+    /** 预置窗口是否覆盖完整一轮队列，为 true 时曲尾交给播放器整体循环 */
+    private var loopWindow: Boolean = false
+
+    /** 单曲循环开关，与窗口循环互斥，两者都由 applyPlaybackMode 落到播放器上 */
+    private var repeatOne: Boolean = false
+
+    /** 上一个生效的曲目标识，用来分辨同一首重播与整轮队列回到开头 */
+    private var lastPlayedMediaId: String = ""
+
     /** 载入结果回调，非 null 表示正在等待 READY */
     private var onPrepared: ((JSObject) -> Unit)? = null
 
@@ -192,6 +249,22 @@ class SplayerPlaybackService : MediaSessionService() {
 
     /** 位置轮询句柄 */
     private val mainHandler = Handler(Looper.getMainLooper())
+
+    /** 用户设定的音量，淡入淡出只改瞬时音量，状态快照与动画终点都以它为准 */
+    private var userVolume: Float = 1f
+
+    /** 进行中的淡入淡出任务，null 表示没有动画 */
+    private var fadeRunnable: Runnable? = null
+
+    /** 进行中动画的目标音量，等于用户音量时是淡入，0 时是淡出 */
+    private var fadeTarget: Float = 0f
+
+    /** 是否等真正出声时再淡入：缓冲期间先把动画跑完，听感上等于没有淡入 */
+    private var fadeInPending: Boolean = false
+
+    /** 当前生效的淡入淡出时长，0 表示直接切换 */
+    private val fadeDuration: Long
+        get() = SplayerPlayerBridge.fadeDurationMs
 
     /** 位置轮询任务，仅在播放中运行 */
     private val positionTask = object : Runnable {
@@ -207,6 +280,78 @@ class SplayerPlaybackService : MediaSessionService() {
         }
     }
 
+    /** 自管的焦点请求，丢失期间留在焦点栈里，对方退场后系统才会把 GAIN 递回来 */
+    private var focusRequest: AudioFocusRequest? = null
+
+    /** 用户是否希望播放：只有用户操作或走带状态变化才改它，焦点暂停不改 */
+    @Volatile
+    private var wantsPlay = false
+
+    /** 是否因焦点丢失暂停，收到 GAIN 时据此决定能不能自动续播 */
+    @Volatile
+    private var focusInterrupted = false
+
+    /** 焦点处理内部发起的暂停标记，避免把焦点暂停误记成用户暂停 */
+    private var pausingForFocus = false
+
+    /**
+     * 焦点变化处理
+     *
+     * 其他应用（视频、语音、来电）抢焦点时必须先停下，否则两路音频叠在一起
+     * 永久丢失也保留请求不放弃：对方退场后焦点栈会递回 GAIN，这正是"切走再回来自动继续"的前提，
+     * 交给 ExoPlayer 自管时它会直接 abandon，永远收不到这一条
+     */
+    private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
+        val exo = player ?: return@OnAudioFocusChangeListener
+        when (change) {
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                val resume = focusInterrupted && wantsPlay
+                focusInterrupted = false
+                if (resume) exo.play()
+            }
+
+            AudioManager.AUDIOFOCUS_LOSS,
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                // 短暂丢失也按暂停处理：只压音量听起来像音量故障，而暂停后恢复能立刻接上
+                focusInterrupted = true
+                // 焦点丢失是系统级抢占，动画收尾没有意义，作废后把音量还给用户值，回来时不会带着半截音量
+                fadeInPending = false
+                cancelFade()
+                if (exo.playWhenReady) {
+                    pausingForFocus = true
+                    exo.pause()
+                    pausingForFocus = false
+                }
+            }
+        }
+    }
+
+    /**
+     * 申请音频焦点
+     * @returns 是否拿到焦点
+     */
+    private fun requestAudioFocus(): Boolean {
+        val manager = getSystemService(AudioManager::class.java) ?: return true
+        val request = focusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+            .setAudioAttributes(
+                android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build(),
+            )
+            .setOnAudioFocusChangeListener(focusListener, mainHandler)
+            .build()
+            .also { focusRequest = it }
+        return manager.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+    }
+
+    /** 放弃音频焦点，只在用户主动暂停或服务销毁时调用，焦点丢失期间放弃就再也收不到 GAIN */
+    private fun abandonAudioFocus() {
+        val request = focusRequest ?: return
+        getSystemService(AudioManager::class.java)?.abandonAudioFocusRequest(request)
+    }
+
     /** 播放器监听，负责把状态变化翻译成事件 */
     private val playerListener = object : Player.Listener {
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -214,12 +359,17 @@ class SplayerPlaybackService : MediaSessionService() {
                 Player.STATE_READY -> {
                     resolvePrepared()
                     emitStateChanged()
+                    // 就绪后才有时长的真值，这里回写一次给会话元数据
+                    syncSessionDuration()
                 }
 
                 Player.STATE_ENDED -> {
                     emitStateChanged()
                     val payload = JSObject()
                     payload.put("token", currentToken)
+                    payload.put("mediaId", player?.currentMediaItem?.mediaId.orEmpty())
+                    // 预置窗口耗尽才会走到这里，明确告诉渲染层该由它续接队列而不是静默停在 IDLE
+                    payload.put("queueExhausted", armedMediaIds.isEmpty())
                     SplayerPlayerBridge.emit("ended", payload)
                 }
 
@@ -230,9 +380,38 @@ class SplayerPlaybackService : MediaSessionService() {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             emitStateChanged()
             mainHandler.removeCallbacks(positionTask)
-            if (isPlaying) {
-                mainHandler.postDelayed(positionTask, POSITION_INTERVAL_MS)
+            if (!isPlaying) return
+            mainHandler.postDelayed(positionTask, POSITION_INTERVAL_MS)
+            // 缓冲结束后才真正出声，这时起淡入才听得见
+            if (fadeInPending) {
+                fadeInPending = false
+                startFade(userVolume, fadeDuration)
             }
+        }
+
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            // pausingForFocus 期间的变化是焦点处理自己造成的，不能当成用户暂停，否则焦点回来时不敢续播
+            if (!pausingForFocus) {
+                wantsPlay = playWhenReady
+            }
+            if (playWhenReady) {
+                requestAudioFocus()
+            } else if (!pausingForFocus) {
+                focusInterrupted = false
+                abandonAudioFocus()
+            }
+        }
+
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            if (mediaItem == null) return
+            // SEEK 覆盖"通知栏与耳机键由原生接管前进"这一路，AUTO/REPEAT 覆盖曲尾自行前进与单曲循环
+            if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_AUTO &&
+                reason != Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT &&
+                reason != Player.MEDIA_ITEM_TRANSITION_REASON_SEEK
+            ) {
+                return
+            }
+            handleMediaItemTransition(mediaItem, reason)
         }
 
         override fun onPlayerError(error: PlaybackException) {
@@ -253,7 +432,7 @@ class SplayerPlaybackService : MediaSessionService() {
         /**
          * 接受控制器并声明自定义指令
          *
-         * 通知栏的上一首/下一首/收藏走自定义会话指令，不在这里声明的话控制器看不到这些指令，
+         * 通知栏的上一首、下一首、收藏走自定义会话指令，不在这里声明的话控制器看不到这些指令，
          * 对应的按钮会被 Media3 的显示约束过滤掉
          * @param session - 当前会话
          * @param controller - 发起连接的控制器
@@ -271,14 +450,15 @@ class SplayerPlaybackService : MediaSessionService() {
         }
 
         /**
-         * 拦截通知栏与锁屏的上一首/下一首
+         * 拦截通知栏与锁屏的上一首、下一首
          *
-         * 播放列表里只有当前这一首，交给 ExoPlayer 处理只会空转。这里统一转成事件，
-         * 由渲染层的队列真值裁决切哪一首，并返回失败避免播放器自行改动媒体项
+         * 队列真值在渲染层，窗口里没有预置项时把指令转成事件由渲染层裁决切哪一首。
+         * 窗口里还有下一首时不在这里代跑：Media3 会把同一按键的请求在放行后再交给
+         * LyricTitlePlayer.seekToNextMediaItem 执行一次，两处都 seek 就会跳两首
          * @param session - 当前会话
          * @param controller - 发起指令的控制器
          * @param playerCommand - 被请求的播放器指令
-         * @returns 已接管时返回失败，其余指令按默认放行
+         * @returns 转给渲染层时返回失败以阻止 Media3 再执行一遍，其余放行
          */
         override fun onPlayerCommandRequest(
             session: MediaSession,
@@ -296,6 +476,9 @@ class SplayerPlaybackService : MediaSessionService() {
 
                 else -> return SessionResult.RESULT_SUCCESS
             }
+            val exo = player
+            Log.i("SplayerSkip", "skip via onPlayerCommandRequest type=$type hasNext=${exo?.hasNextMediaItem()}")
+            if (type == "next" && exo != null && exo.hasNextMediaItem()) return SessionResult.RESULT_SUCCESS
             val payload = JSObject()
             payload.put("type", type)
             SplayerPlayerBridge.emit("command", payload)
@@ -327,6 +510,13 @@ class SplayerPlaybackService : MediaSessionService() {
                 else -> null
             }
             if (type != null) {
+                // 渲染层被冻结时通知栏的下一首也得能走，预置窗口里还有下一首就直接由原生前进
+                val exo = player
+                Log.i("SplayerSkip", "skip via onCustomCommand type=$type hasNext=${exo?.hasNextMediaItem()}")
+                if (type == "next" && exo != null && exo.hasNextMediaItem()) {
+                    exo.seekToNextMediaItem()
+                    return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                }
                 val payload = JSObject()
                 payload.put("type", type)
                 SplayerPlayerBridge.emit("command", payload)
@@ -338,6 +528,8 @@ class SplayerPlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         SplayerPlayerBridge.service = this
+        ProcessGuard.onProcessStart(this)
+        startForegroundPlaceholder()
 
         val attributes = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
@@ -345,14 +537,18 @@ class SplayerPlaybackService : MediaSessionService() {
             .build()
 
         val exo = ExoPlayer.Builder(this).build()
-        exo.setAudioAttributes(attributes, true)
+        // 第二个参数是 handleAudioFocus，这里必须为 false：交给 ExoPlayer 自管时它一丢焦点就 abandon，
+        // 对方退场后收不到 GAIN，表现就是切到别的应用再回来播放已经停了
+        exo.setAudioAttributes(attributes, false)
         exo.setHandleAudioBecomingNoisy(true)
         // 息屏后 CPU 与网络会被系统挂起，缓冲耗尽就会断流；清单已声明 WAKE_LOCK，这里让播放期间持有唤醒锁
         exo.setWakeMode(C.WAKE_MODE_NETWORK)
         exo.addListener(playerListener)
         player = exo
 
-        val sessionBuilder = MediaSession.Builder(this, exo).setCallback(sessionCallback)
+        // 会话绑定只读替身，真播放器不受影响；换替身只会重发元数据，不会重建音频
+        val sessionBuilder = MediaSession.Builder(this, LyricTitlePlayer(exo, sessionMetadata, ::dispatchSkip))
+            .setCallback(sessionCallback)
         val loader = NotificationBitmapLoader(this, httpClient())
         sessionBuilder.setBitmapLoader(loader)
         val mediaSession = sessionBuilder.build()
@@ -363,15 +559,15 @@ class SplayerPlaybackService : MediaSessionService() {
         }
         session = mediaSession
         mediaSession.setMediaButtonPreferences(buildMediaButtons(liked = false))
+        // 通知卡交给 Media3 默认 provider：Android 13 的系统媒体卡自带原生进度条与拖动，
+        // 旧的自绘卡没有进度条、每帧还要做模糊，构建一次要十几秒，前台服务状态被拖到播放开始后 20 秒才建立
         setMediaNotificationProvider(
-            SplayerMediaNotificationProvider(
-                context = this,
-                lyricText = { notificationLyric },
-                lyricAsTitle = { lyricAsTitle },
-                liked = { likedCurrent },
-                loadCover = { uri -> loader.loadBlocking(uri) },
-                onCoverReady = { refreshNotificationNow() },
-            ),
+            DefaultMediaNotificationProvider.Builder(this)
+                .setNotificationId(PLAYBACK_NOTIFICATION_ID)
+                .setChannelId(PLAYBACK_CHANNEL_ID)
+                .setChannelName(R.string.notification_channel_playback)
+                .build()
+                .apply { setSmallIcon(R.drawable.ic_stat_music) },
         )
         addSession(mediaSession)
         // Android 12+ 禁止后台应用重新进入前台服务，Media3 遇到该异常默认静默吞掉；
@@ -388,17 +584,84 @@ class SplayerPlaybackService : MediaSessionService() {
         )
     }
 
+    /**
+     * 提前进入前台服务状态
+     *
+     * Media3 要等通知构建完成才调用 startForeground，真机上这段空窗期里服务没有前台身份，
+     * 别的应用冷启动占内存时最先被系统回收；先用一条占位通知占住位置，
+     * 正式播放通知随后以同一个 id 原地覆盖
+     */
+    private fun startForegroundPlaceholder() {
+        ensurePlaybackChannel()
+        val notification = NotificationCompat.Builder(this, PLAYBACK_CHANNEL_ID)
+            .setContentTitle(getString(R.string.app_name))
+            .setSmallIcon(R.drawable.ic_stat_music)
+            .setOngoing(true)
+            .setSilent(true)
+            .setShowWhen(false)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .build()
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    PLAYBACK_NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
+                )
+            } else {
+                startForeground(PLAYBACK_NOTIFICATION_ID, notification)
+            }
+        }.onFailure { Log.w(TAG_SERVICE, "进入前台服务失败：${it.message}") }
+    }
+
+    /**
+     * 创建播放通知通道
+     *
+     * 通道只在自绘卡里创建过，改成系统卡后没人建，这里补齐；优先级保持低，避免出声干扰
+     */
+    private fun ensurePlaybackChannel() {
+        val manager = getSystemService(NotificationManager::class.java) ?: return
+        if (manager.getNotificationChannel(PLAYBACK_CHANNEL_ID) != null) {
+            return
+        }
+        val channel = NotificationChannel(
+            PLAYBACK_CHANNEL_ID,
+            getString(R.string.notification_channel_playback),
+            NotificationManager.IMPORTANCE_LOW,
+        )
+        channel.setShowBadge(false)
+        manager.createNotificationChannel(channel)
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        super.onStartCommand(intent, flags, startId)
+        // 进程被回收后系统会以空 intent 重启服务，此时播放列表已经丢了，留着前台只会挂一条空通知
+        if (intent == null) {
+            ProcessGuard.note(this, "服务被系统重启但播放状态已丢失，停止自身")
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        return START_STICKY
+    }
+
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         if (player?.isPlaying != true) {
+            // 服务马上要停，动画的收尾回调不能再落到这里
+            fadeInPending = false
+            cancelFade()
             stopSelf()
         }
         super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {
+        // 动画回调晚于播放器释放会往已释放的实例写音量，先作废
+        fadeInPending = false
+        cancelFade(restoreVolume = false)
         mainHandler.removeCallbacks(positionTask)
+        abandonAudioFocus()
         clearPrepared()
         releaseVisualizer()
         releaseEqualizer()
@@ -409,13 +672,14 @@ class SplayerPlaybackService : MediaSessionService() {
         if (SplayerPlayerBridge.service === this) {
             SplayerPlayerBridge.service = null
         }
+        ProcessGuard.onCleanExit(this)
         super.onDestroy()
     }
 
     /**
-     * 载入一个音源并等待可播放
+     * 载入一个音源并等待可播
      * @param url - 已解析的音源地址，可为 http(s)、file、content
-     * @param headers - 流媒体鉴权头，本地文件传空
+     * @param headers - 流媒体鉴权头，本地文件传空表
      * @param token - 批次标识，随事件回传
      * @param autoPlay - 就绪后是否立即播放
      * @param onReady - 可播放回调，携带时长与格式
@@ -437,9 +701,18 @@ class SplayerPlaybackService : MediaSessionService() {
         currentToken = token
         onPrepared = onReady
         onPrepareFailed = onFailed
+        // 换曲前还在跑的淡入淡出必须作废，否则收尾回调会把新曲的音量改掉
+        fadeInPending = false
+        cancelFade()
         // 换歌立刻清掉上一首的歌词，等渲染层推送新歌词后再显示
         lyricLine = ""
         lyricNextLine = ""
+        // 载入会替换整条播放列表，之前预置的窗口与窗口循环随之失效
+        armedMediaIds = emptyList()
+        loopWindow = false
+        // 换歌后的第一次切歌一律按前进处理，避免把单曲循环误判成整轮回到开头
+        lastPlayedMediaId = token
+        applyPlaybackMode()
 
         val item = MediaItem.Builder()
             .setUri(resolveUri(url))
@@ -452,25 +725,99 @@ class SplayerPlaybackService : MediaSessionService() {
         val source = ProgressiveMediaSource.Factory(dataSource).createMediaSource(item)
 
         exo.setMediaSource(source)
+        // 只有确定会淡入时才先静音，关掉淡入淡出时必须直接给用户音量
+        if (autoPlay && userVolume > 0f && fadeDuration > 0L) {
+            exo.volume = 0f
+            fadeInPending = true
+        } else {
+            exo.volume = userVolume
+            fadeInPending = false
+        }
         exo.playWhenReady = autoPlay
         exo.prepare()
 
         mainHandler.postDelayed({ failPrepared("载入超时") }, PREPARE_TIMEOUT_MS)
     }
 
-    /** 开始播放 */
+    /** 开始播放，从暂停或停止态起步时按设置淡入 */
     fun play() {
-        player?.play()
+        val exo = player ?: return
+        wantsPlay = true
+        requestAudioFocus()
+        if (userVolume <= 0f) {
+            // 音量为 0 时淡入没有意义，直接按静音播放
+            cancelFade()
+            fadeInPending = false
+            exo.volume = 0f
+            exo.play()
+            return
+        }
+        if (fadeRunnable != null) {
+            if (fadeTarget == userVolume) {
+                // 淡入已经在跑，重复点播放不再重启动画
+                exo.play()
+                return
+            }
+            // 暂停淡出还没落地：就地反向淡入，不先归零再起
+            fadeInPending = false
+            startFade(userVolume, fadeDuration)
+            exo.play()
+            return
+        }
+        if (exo.playWhenReady || exo.isPlaying) {
+            // 已经在播，只把瞬时音量补给用户值
+            exo.volume = userVolume
+            exo.play()
+            return
+        }
+        // 从暂停或停止态起步：先静音，等真正出声时由 isPlaying 回调起淡入
+        if (fadeDuration > 0L) {
+            exo.volume = 0f
+            fadeInPending = true
+        } else {
+            exo.volume = userVolume
+            fadeInPending = false
+        }
+        exo.play()
     }
 
-    /** 暂停播放 */
+    /** 暂停播放，按设置淡出后再真正暂停，用户主动暂停要放弃焦点并清掉焦点中断标记 */
     fun pause() {
-        player?.pause()
+        val exo = player ?: return
+        wantsPlay = false
+        focusInterrupted = false
+        abandonAudioFocus()
+        fadeInPending = false
+        // 淡出已经在跑，重复点暂停不再重启动画
+        if (fadeRunnable != null && fadeTarget == 0f) return
+        if (!exo.playWhenReady && !exo.isPlaying) {
+            // 已经停在暂停态，只需要把可能残留的瞬时音量归位
+            cancelFade()
+            exo.volume = userVolume
+            return
+        }
+        if (userVolume <= 0f) {
+            cancelFade()
+            exo.volume = 0f
+            exo.pause()
+            return
+        }
+        startFade(0f, fadeDuration) {
+            val current = player
+            current?.pause()
+            // 暂停后把瞬时音量还给用户值：通知栏与耳机键绕过这里直接 play，
+            // 音量留在 0 会让那种恢复变成静音播放
+            current?.volume = userVolume
+        }
     }
 
     /** 停止播放并清空媒体项，事件里的 token 随之失效 */
     fun stop() {
         val exo = player ?: return
+        // 停止是硬切，动画的收尾回调必须先作废
+        fadeInPending = false
+        cancelFade()
+        exo.volume = userVolume
         exo.stop()
         exo.clearMediaItems()
         mainHandler.removeCallbacks(positionTask)
@@ -480,18 +827,224 @@ class SplayerPlaybackService : MediaSessionService() {
 
     /**
      * 跳转到指定位置
+     *
+     * 拖动进度条会打断淡入淡出；如果被打断的是淡出，说明这次暂停还没落地，这里补上，避免暂停被拖动吞掉
      * @param positionMs - 目标毫秒位置
      */
     fun seekTo(positionMs: Long) {
-        player?.seekTo(max(0L, positionMs))
+        val exo = player ?: return
+        val pausePending = fadeRunnable != null && fadeTarget == 0f
+        cancelFade()
+        if (pausePending) exo.pause()
+        exo.seekTo(max(0L, positionMs))
+    }
+
+    /**
+     * 用渲染层算好的窗口替换原生队列里的后续曲目
+     *
+     * 渲染层醒着时曲尾由它自己切歌，这里只是把后面几首提前备好；渲染层被冻结后曲尾由
+     * Media3 直接前进，窗口耗尽前不会断播。已有尾部仍是目标窗口的前缀时只追加缺少的几首，
+     * 避免每次联动都丢掉下一首已经做好的缓冲
+     * @param items - 按播放顺序排列的后续曲目，音源已由渲染层解析
+     * @param loop - 窗口是否覆盖完整一轮队列，为 true 时曲尾交给播放器整体循环
+     */
+    fun applyNextWindow(items: List<NextWindowItem>, loop: Boolean) {
+        val exo = player ?: return
+        val current = exo.currentMediaItem?.mediaId ?: return
+        // 重复预置当前曲会白占一个队列项，也会让通知栏下一首原地打转
+        val desired = items.filter { it.mediaId.isNotEmpty() && it.mediaId != current }
+        val desiredIds = desired.map { it.mediaId }
+        val tail = tailIds(exo)
+        // 队列只剩当前一首时窗口为空，整轮循环只能交给播放器自己兜住
+        loopWindow = loop && (desiredIds.isNotEmpty() || exo.mediaItemCount <= 1)
+        applyPlaybackMode()
+        when {
+            // 播放器里已经是同一轮队列，沿用现有媒体项，切歌时不动队列才不打断缓冲
+            ringIds(exo) == desiredIds -> Unit
+            // 尾部只是目标窗口的前缀，补上后面几首即可
+            !loopWindow && isPrefix(tail, desiredIds) -> {
+                desired.drop(tail.size).forEach { exo.addMediaSource(sourceOf(it)) }
+            }
+            else -> {
+                clearWindow(exo)
+                desired.forEach { exo.addMediaSource(sourceOf(it)) }
+            }
+        }
+        armedMediaIds = tailIds(exo)
+    }
+
+    /** 撤销预置的整个窗口，队列变更、单曲循环或随机模式切换时调用 */
+    fun clearNextItem() {
+        val exo = player ?: return
+        loopWindow = false
+        applyPlaybackMode()
+        clearWindow(exo)
+    }
+
+    /**
+     * 剪掉当前曲之外的预置项，并把当前曲之前的旧项一并移除
+     * @param exo - 播放器
+     */
+    private fun clearWindow(exo: ExoPlayer) {
+        val current = exo.currentMediaItemIndex
+        if (current < 0) return
+        if (current + 1 < exo.mediaItemCount) exo.removeMediaItems(current + 1, exo.mediaItemCount)
+        // 曲尾自行前进留下的旧项要一并剪掉，长队列反复预置避免堆积
+        if (current > 0) exo.removeMediaItems(0, current)
+        armedMediaIds = emptyList()
+    }
+
+    /**
+     * 读取当前曲之后的曲目标识
+     * @param exo - 播放器
+     * @returns 仍在队列里的预置窗口，没有当前曲时为空表
+     */
+    private fun tailIds(exo: ExoPlayer): List<String> {
+        val current = exo.currentMediaItemIndex
+        if (current < 0) return emptyList()
+        return (current + 1 until exo.mediaItemCount).map { exo.getMediaItemAt(it).mediaId }
+    }
+
+    /**
+     * 读取从当前曲之后绕回队首的曲目标识
+     *
+     * 窗口循环时播放器会从最后一项回到第一项，只有按这个顺序比对才能判断队列是否已
+     * 覆盖完整一轮，避免每次切歌都重建队列
+     * @param exo - 播放器
+     * @returns 绕回顺序的曲目标识列表
+     */
+    private fun ringIds(exo: ExoPlayer): List<String> {
+        val current = exo.currentMediaItemIndex
+        if (current < 0) return emptyList()
+        val after = (current + 1 until exo.mediaItemCount).map { exo.getMediaItemAt(it).mediaId }
+        val before = (0 until current).map { exo.getMediaItemAt(it).mediaId }
+        return after + before
+    }
+
+    /**
+     * 判断已有尾部是否为目标窗口的前缀
+     * @param existing - 队列里现有的尾部标识
+     * @param desired - 目标窗口标识
+     * @returns 只差后面几首时为 true
+     */
+    private fun isPrefix(existing: List<String>, desired: List<String>): Boolean =
+        existing.size <= desired.size && existing == desired.take(existing.size)
+
+    /**
+     * 把一首预置曲目变成可播放的媒体源
+     * @param item - 预置窗口里的曲目
+     * @returns 渐进式媒体源
+     */
+    private fun sourceOf(item: NextWindowItem): ProgressiveMediaSource {
+        val httpFactory = OkHttpDataSource.Factory(httpClient())
+            .setDefaultRequestProperties(item.headers)
+        val dataSource = DefaultDataSource.Factory(this, httpFactory)
+        // 渲染层常常还不知道下一首的时长，借用当前曲时长占位，就绪后会由 syncSessionDuration 校准
+        val mediaItem = MediaItem.Builder()
+            .setUri(resolveUri(item.url))
+            .setMediaId(item.mediaId)
+            .setMediaMetadata(withDurationFallback(item.metadata, baseMetadata.durationMs))
+            .build()
+        return ProgressiveMediaSource.Factory(dataSource).createMediaSource(mediaItem)
+    }
+
+    /** 把单曲循环与窗口循环落到播放器上，两者互斥 */
+    private fun applyPlaybackMode() {
+        val exo = player ?: return
+        exo.repeatMode = when {
+            repeatOne -> Player.REPEAT_MODE_ONE
+            loopWindow -> Player.REPEAT_MODE_ALL
+            else -> Player.REPEAT_MODE_OFF
+        }
+    }
+
+    /**
+     * 同步循环模式
+     *
+     * 只有单曲循环交给播放器，顺序与随机仍由渲染层预置窗口来裁决：
+     * 随机模式的后续曲目只有渲染层算得出来，交给 REPEAT_MODE_ALL 会按队列顺序播
+     * @param mode - `one` 表示单曲循环，其余按顺序播放
+     */
+    fun setRepeatMode(mode: String) {
+        repeatOne = mode == "one"
+        applyPlaybackMode()
+    }
+
+    /**
+     * 取消进行中的淡入淡出
+     * @param restoreVolume - true 时把瞬时音量交还给用户音量，false 时留在当前音量供反向续接
+     */
+    private fun cancelFade(restoreVolume: Boolean = true) {
+        val runnable = fadeRunnable ?: return
+        mainHandler.removeCallbacks(runnable)
+        fadeRunnable = null
+        fadeTarget = 0f
+        if (restoreVolume) player?.volume = userVolume
+    }
+
+    /**
+     * 用约 12ms 一步的线性曲线把播放器音量推到目标值
+     *
+     * 不用阻塞 sleep，也不把动画跑在播放器线程上：每一步都只是一次 setVolume，
+     * 期间任何播放事件都能在下一步之前把它取消掉
+     * @param to - 目标音量，等于用户音量时是淡入，0 时是淡出
+     * @param durationMs - 动画时长，0 或距离为 0 时直接跳到目标
+     * @param onDone - 动画自然走完后的收尾，被打断时不执行
+     */
+    private fun startFade(to: Float, durationMs: Long, onDone: () -> Unit = {}) {
+        val exo = player ?: return
+        val from = exo.volume.coerceIn(0f, 1f)
+        val target = to.coerceIn(0f, 1f)
+        cancelFade(restoreVolume = false)
+        fadeTarget = target
+        val steps = if (durationMs <= 0L) 0 else max(1, (durationMs / FADE_STEP_MS).toInt())
+        if (steps == 0 || from == target) {
+            exo.volume = target
+            fadeTarget = 0f
+            onDone()
+            return
+        }
+        val delta = (target - from) / steps
+        var index = 0
+        val runnable = object : Runnable {
+            override fun run() {
+                val current = player
+                if (current == null) {
+                    fadeRunnable = null
+                    fadeTarget = 0f
+                    return
+                }
+                index++
+                val last = index >= steps
+                current.volume = if (last) target else (from + delta * index).coerceIn(0f, 1f)
+                if (!last) {
+                    mainHandler.postDelayed(this, FADE_STEP_MS)
+                    return
+                }
+                fadeRunnable = null
+                fadeTarget = 0f
+                onDone()
+            }
+        }
+        fadeRunnable = runnable
+        mainHandler.postDelayed(runnable, FADE_STEP_MS)
     }
 
     /**
      * 设置音量
+     *
+     * 用户音量与瞬时音量分开：这里记下目标值并立即落到播放器上，进行中的淡入淡出让位，避免把用户调好的音量冲掉
      * @param volume - 0..1 的线性音量
      */
     fun setVolume(volume: Float) {
-        player?.volume = volume.coerceIn(0f, 1f)
+        userVolume = volume.coerceIn(0f, 1f)
+        val exo = player ?: return
+        val pausePending = fadeRunnable != null && fadeTarget == 0f
+        cancelFade()
+        fadeInPending = false
+        exo.volume = userVolume
+        // 用户先点了暂停又去调音量时，这次暂停不能因为动画被打断而丢掉
+        if (pausePending) exo.pause()
     }
 
     /**
@@ -514,8 +1067,11 @@ class SplayerPlaybackService : MediaSessionService() {
         payload.put("state", if (exo == null) "idle" else stateOf(exo))
         payload.put("position", exo?.currentPosition ?: 0L)
         payload.put("duration", max(0L, exo?.duration ?: 0L))
-        payload.put("volume", (exo?.volume ?: 1f).toDouble())
+        // 瞬时音量在淡入淡出期间会被临时压低，对外只报用户音量，避免渲染层把半截音量当成新设置
+        payload.put("volume", userVolume.toDouble())
         payload.put("token", currentToken)
+        payload.put("currentMediaId", exo?.currentMediaItem?.mediaId.orEmpty())
+        payload.put("armedMediaIds", JSArray(armedMediaIds))
         return payload
     }
 
@@ -535,30 +1091,46 @@ class SplayerPlaybackService : MediaSessionService() {
             mainHandler.postDelayed({ setFftEnabled(true) }, POSITION_INTERVAL_MS)
             return
         }
-        val meter = Visualizer(sessionId)
-        meter.captureSize = Visualizer.getCaptureSizeRange()[1]
-        meter.setDataCaptureListener(
-            object : Visualizer.OnDataCaptureListener {
-                override fun onWaveFormDataCapture(
-                    visualizer: Visualizer?,
-                    waveform: ByteArray?,
-                    samplingRate: Int,
-                ) {
-                    if (waveform == null) return
-                    val spectrum = spectrumOf(waveform)
-                    val payload = JSObject()
-                    payload.put("ldata", spectrum)
-                    payload.put("rdata", spectrum)
-                    SplayerPlayerBridge.emit("fftData", payload)
-                }
+        val meter = runCatching { Visualizer(sessionId) }.getOrNull()
+        if (meter == null) {
+            // 输出设备切换后音频会话可能已不可挂载效果器，构造或初始化失败不应让进程崩溃
+            Log.w("SplayerPlaybackService", "频谱采集器创建失败，已跳过")
+            return
+        }
+        val configured = runCatching {
+            meter.captureSize = Visualizer.getCaptureSizeRange()[1]
+            meter.setDataCaptureListener(
+                object : Visualizer.OnDataCaptureListener {
+                    override fun onWaveFormDataCapture(
+                        visualizer: Visualizer?,
+                        waveform: ByteArray?,
+                        samplingRate: Int,
+                    ) {
+                        if (waveform == null) return
+                        val spectrum = spectrumOf(waveform)
+                        val payload = JSObject()
+                        payload.put("ldata", spectrum)
+                        payload.put("rdata", spectrum)
+                        SplayerPlayerBridge.emit("fftData", payload)
+                    }
 
-                override fun onFftDataCapture(visualizer: Visualizer?, fft: ByteArray?, samplingRate: Int) = Unit
-            },
-            Visualizer.getMaxCaptureRate() / 2,
-            true,
-            false,
-        )
-        meter.enabled = true
+                    override fun onFftDataCapture(
+                        visualizer: Visualizer?,
+                        fft: ByteArray?,
+                        samplingRate: Int,
+                    ) = Unit
+                },
+                Visualizer.getMaxCaptureRate() / 2,
+                true,
+                false,
+            )
+            meter.enabled = true
+        }
+        if (configured.isFailure) {
+            runCatching { meter.release() }
+            Log.w("SplayerPlaybackService", "频谱采集器初始化失败，已跳过", configured.exceptionOrNull())
+            return
+        }
         visualizer = meter
     }
 
@@ -572,9 +1144,34 @@ class SplayerPlaybackService : MediaSessionService() {
         val exo = player ?: return
         val sessionId = exo.audioSessionId
         if (sessionId == C.AUDIO_SESSION_ID_UNSET) return
-        val meter = equalizer ?: runCatching { Equalizer(0, sessionId) }.getOrNull()?.also {
+        // 音频会话随播放器重建而变化，挂在旧会话上的效果器已失效，必须释放后重建
+        if (equalizer != null && equalizerSessionId != sessionId) releaseEqualizer()
+        val applied = runCatching { applyEqualizerOnSession(sessionId, enabled, bands, preamp) }
+        if (applied.isFailure) {
+            // 音频会话换到另一路输出时系统会剥离 AudioEffect，此时读参数会抛
+            // "AudioEffect: set/get parameter error" 并让进程崩掉；释放后等下一次下发重建
+            releaseEqualizer()
+            Log.w("SplayerPlaybackService", "应用均衡器失败，已释放后等待重建", applied.exceptionOrNull())
+        }
+    }
+
+    /**
+     * 在指定音频会话上写入均衡参数
+     * @param sessionId - 音频会话标识
+     * @param enabled - 是否启用均衡
+     * @param bands - 频段增益，单位 dB
+     * @param preamp - 前置增益，单位 dB
+     */
+    private fun applyEqualizerOnSession(
+        sessionId: Int,
+        enabled: Boolean,
+        bands: FloatArray,
+        preamp: Float,
+    ) {
+        val meter = equalizer ?: Equalizer(0, sessionId).also {
             equalizer = it
-        } ?: return
+            equalizerSessionId = sessionId
+        }
         val range = meter.bandLevelRange
         val minLevel = range[0].toInt()
         val maxLevel = range[1].toInt()
@@ -597,21 +1194,14 @@ class SplayerPlaybackService : MediaSessionService() {
     /**
      * 更新通知栏元数据
      *
-     * Media3 的通知栏直接读当前媒体项的元数据，因此在播时替换媒体项让通知栏刷新，
-     * 替换完成后回到原来的播放位置
+     * 只把元数据推给会话替身，真播放器的媒体项与播放位置都不动，因此刷新标题不会打断音频
      * @param metadata - 曲目元数据
      * @param liked - 当前曲目是否已收藏
      */
     fun applyNowPlaying(metadata: MediaMetadata, liked: Boolean) {
-        val exo = player ?: return
-        val current = exo.currentMediaItem ?: return
-        val index = exo.currentMediaItemIndex
-        val position = exo.currentPosition
-        val wasPlaying = exo.isPlaying
+        baseMetadata = metadata
         likedCurrent = liked
-        exo.replaceMediaItem(index, current.buildUpon().setMediaMetadata(metadata).build())
-        exo.seekTo(position)
-        if (wasPlaying) exo.play()
+        pushSessionMetadata()
         session?.setMediaButtonPreferences(buildMediaButtons(liked))
     }
 
@@ -633,74 +1223,99 @@ class SplayerPlaybackService : MediaSessionService() {
         lyricLine = trimmed
         lyricNextLine = nextTrimmed
         lyricAsTitle = asTitle
-        scheduleNotificationRefresh()
-    }
-
-    /** 把歌词刷新合并成一次通知重绘，只在文本真的变化后才会走到这里 */
-    private fun scheduleNotificationRefresh() {
-        if (notificationRefreshPending) return
-        notificationRefreshPending = true
-        mainHandler.postDelayed({
-            notificationRefreshPending = false
-            refreshNotificationNow()
-        }, NOTIFICATION_REFRESH_INTERVAL_MS)
-    }
-
-    /** 立即重绘一次通知，封面生成完毕或非歌词状态变化时调用 */
-    private fun refreshNotificationNow() {
-        val active = session ?: return
-        if (!isSessionAdded(active)) return
-        // 后台重绘时 Media3 会先按当前状态决定是否保留前台服务，若这时不在播放就退出前台态；
-        // 而 Android 12+ 不允许后台应用再提升回前台服务，服务退化成普通后台进程后会被系统回收
-        if (!isActivityVisible() && !hasOngoingPlayback()) return
-        runCatching { onUpdateNotificationAsync(active, false) }
+        pushSessionMetadata()
     }
 
     /**
-     * 判断应用界面当前是否在前台
-     * @returns 进程处于前台优先级时为 true，只有前台服务在跑时返回 false
+     * 元数据缺时长时补一份，系统媒体卡片的进度条读的就是 DURATION
+     *
+     * 渲染层拿不到时长时传 0，MediaMetadata 里就没有 DURATION 键，卡片会直接丢掉进度条。
+     * 这里只在缺失时补，已有值一律不覆盖
+     * @param metadata - 待下发的元数据
+     * @param fallbackMs - 优先使用的兜底时长，为空表示改用播放器当前时长
+     * @returns 补全时长后的元数据，无从补起时原样返回
      */
-    private fun isActivityVisible(): Boolean {
-        val info = ActivityManager.RunningAppProcessInfo()
-        ActivityManager.getMyMemoryState(info)
-        return info.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+    private fun withDurationFallback(metadata: MediaMetadata, fallbackMs: Long? = null): MediaMetadata {
+        if ((metadata.durationMs ?: 0L) > 0) return metadata
+        val duration = fallbackMs?.takeIf { it > 0 } ?: player?.duration ?: 0L
+        if (duration <= 0) return metadata
+        return metadata.buildUpon().setDurationMs(duration).build()
     }
 
     /**
-     * 判断播放器是否处于需要保持前台服务的状态
-     * @returns 已请求播放且处于就绪或缓冲中时为 true
+     * 就绪后把会话元数据的时长校准成播放器真值
+     *
+     * 预置项只能借用上一首的时长，本地文件也可能完全没有时长；就绪后 exo.duration 才准确，
+     * 这时回写一次，卡片进度条的最大值才和实际播放长度一致
      */
-    private fun hasOngoingPlayback(): Boolean {
-        val exo = player ?: return false
-        if (!exo.playWhenReady) return false
-        val state = exo.playbackState
-        return state == Player.STATE_BUFFERING || state == Player.STATE_READY
+    private fun syncSessionDuration() {
+        val exo = player ?: return
+        val duration = exo.duration
+        if (duration <= 0 || baseMetadata.durationMs == duration) return
+        baseMetadata = baseMetadata.buildUpon().setDurationMs(duration).build()
+        pushSessionMetadata()
+    }
+
+    /**
+     * 按歌词标题模式派生元数据，系统媒体卡片的标题与歌手读的就是这里
+     * @param metadata - 曲目原始元数据
+     * @returns 歌词标题模式下的派生元数据，开关关闭或没有歌词时原样返回
+     */
+    private fun withLyricTitle(metadata: MediaMetadata): MediaMetadata {
+        val lyric = notificationLyric
+        if (!lyricAsTitle || lyric.isEmpty()) return metadata
+        val songLine = listOf(
+            metadata.title?.toString().orEmpty(),
+            metadata.artist?.toString().orEmpty(),
+        ).filter { it.isNotEmpty() }.joinToString(" · ")
+        val builder = metadata.buildUpon().setTitle(lyric)
+        if (songLine.isNotEmpty()) builder.setArtist(songLine)
+        return builder.build()
+    }
+
+    /**
+     * 把系统上/下一首转发给渲染层
+     *
+     * 播放器只有一个媒体项，系统按钮走 seekToNext/PreviousMediaItem 不会真的换歌，
+     * 统一转成自定义会话指令，由渲染层按队列真值切歌
+     * @param action - 自定义会话指令名
+     */
+    private fun dispatchSkip(action: String) {
+        val current = session ?: return
+        val command = SessionCommand(action, Bundle.EMPTY)
+        for (controller in current.connectedControllers) {
+            current.sendCustomCommand(controller, command, Bundle.EMPTY)
+        }
+    }
+
+    /**
+     * 把当前曲目与歌词状态推给会话替身
+     *
+     * Android 11 起系统媒体卡片由 SystemUI 自绘，标题只取自 MediaSession 的元数据，
+     * 改通知栏 RemoteViews 不会影响卡片。给会话换一个新的替身会让 Media3 重新读一遍
+     * 元数据并推给 SystemUI，而真播放器的媒体项与播放位置都没动，音频不会中断
+     */
+    private fun pushSessionMetadata() {
+        val exo = player ?: return
+        val desired = withLyricTitle(withDurationFallback(baseMetadata))
+        // 同一个替身实例会被 setPlayer 忽略，元数据没变时也不必制造多余回放
+        if (desired == sessionMetadata) return
+        sessionMetadata = desired
+        session?.setPlayer(LyricTitlePlayer(exo, desired, ::dispatchSkip))
     }
 
     /**
      * 构造通知栏按钮
      *
-     * 上一首/下一首/收藏走自定义会话指令：队列真值在渲染层，播放器只有一个媒体项，
+     * 上一首、下一首、收藏走自定义会话指令：队列真值在渲染层，播放器只有一个媒体项，
      * 用播放器指令会被判定为不可用而隐藏；四个按钮始终保留，能否切歌由渲染层裁决
+     * 上/下一首不自己做按钮：MediaButtonPreferences 一旦占住 SLOT_BACK/SLOT_FORWARD，
+     * Media3 会清掉 PlaybackStateCompat 的 SKIP 位，SystemUI 就退回快进/快退的双三角，
+     * 交给系统标准指令后图标是单三角，点击由 LyricTitlePlayer 转发成会话指令回渲染层
      * @param liked - 当前曲目是否已收藏
      * @returns 供会话使用的按钮列表
      */
     private fun buildMediaButtons(liked: Boolean): List<CommandButton> = listOf(
-        CommandButton.Builder(CommandButton.ICON_SKIP_BACK)
-            .setSessionCommand(SessionCommand(ACTION_PREVIOUS, Bundle.EMPTY))
-            .setSlots(CommandButton.SLOT_BACK)
-            .setDisplayName(getString(R.string.notification_action_previous))
-            .build(),
-        CommandButton.Builder()
-            .setPlayerCommand(Player.COMMAND_PLAY_PAUSE)
-            .setSlots(CommandButton.SLOT_CENTRAL)
-            .setDisplayName(getString(R.string.notification_action_play_pause))
-            .build(),
-        CommandButton.Builder(CommandButton.ICON_SKIP_FORWARD)
-            .setSessionCommand(SessionCommand(ACTION_NEXT, Bundle.EMPTY))
-            .setSlots(CommandButton.SLOT_FORWARD)
-            .setDisplayName(getString(R.string.notification_action_next))
-            .build(),
         CommandButton.Builder(
             if (liked) CommandButton.ICON_HEART_FILLED else CommandButton.ICON_HEART_UNFILLED,
         )
@@ -726,7 +1341,7 @@ class SplayerPlaybackService : MediaSessionService() {
     private fun resolveUri(raw: String): Uri = resolveCompatUri(raw)
 
     /**
-     * 复用的 OkHttp 客户端，跟随媒体数据传输
+     * 复用一份 OkHttp 客户端，跟随媒体数据传输
      * @returns OkHttp 客户端
      */
     private fun httpClient(): OkHttpClient = OkHttpClient.Builder()
@@ -750,6 +1365,55 @@ class SplayerPlaybackService : MediaSessionService() {
     /** 推送一次状态事件 */
     private fun emitStateChanged() {
         SplayerPlayerBridge.emit("stateChanged", statusSnapshot())
+    }
+
+    /**
+     * 原生自行切歌后把新曲目回写渲染层
+     *
+     * 渲染层被系统冻结时队列推进只能由这里代跑一格：事件带回 mediaId，渲染层醒来后
+     * 按它校正 playIndex，因此这里只上报状态，不能再触发一次切歌
+     * @param mediaItem - 新的当前媒体项
+     * @param reason - 切换原因，REPEAT 表示单曲循环重放同一首
+     */
+    private fun handleMediaItemTransition(mediaItem: MediaItem, reason: Int) {
+        val exo = player ?: return
+        Log.i(
+            "SplayerPlayback",
+            "advance reason=$reason mediaId=${mediaItem.mediaId} index=${exo.currentMediaItemIndex}/${exo.mediaItemCount} armed=$armedMediaIds",
+        )
+        Log.i("SplayerSkip", "skip via transition mediaId=${mediaItem.mediaId}")
+        // 曲目已经换了，上一首还在跑的淡入淡出必须作废，否则收尾回调会把新曲的音量改掉
+        fadeInPending = false
+        cancelFade()
+        // 窗口循环回到队首时 Media3 报的是 REPEAT，但曲目已经换了，按重播上报会让渲染层把进度归零
+        val wrapped = reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT &&
+            mediaItem.mediaId != lastPlayedMediaId
+        lastPlayedMediaId = mediaItem.mediaId
+        armedMediaIds = tailIds(exo)
+        currentToken = mediaItem.mediaId
+        // 换曲立刻清掉上一首的歌词，等渲染层推送新歌词后再显示
+        lyricLine = ""
+        lyricNextLine = ""
+        likedCurrent = false
+        baseMetadata = mediaItem.mediaMetadata
+        pushSessionMetadata()
+        val payload = JSObject()
+        payload.put("mediaId", mediaItem.mediaId)
+        payload.put(
+            "reason",
+            when {
+                wrapped -> "auto"
+                reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT -> "repeat"
+                reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK -> "seek"
+                else -> "auto"
+            },
+        )
+        payload.put("token", currentToken)
+        SplayerPlayerBridge.emit("trackAdvanced", payload)
+        session?.setMediaButtonPreferences(buildMediaButtons(liked = false))
+        emitStateChanged()
+        mainHandler.removeCallbacks(positionTask)
+        if (exo.isPlaying) mainHandler.postDelayed(positionTask, POSITION_INTERVAL_MS)
     }
 
     /** 就绪后把时长与格式回给渲染层 */
@@ -865,6 +1529,7 @@ class SplayerPlaybackService : MediaSessionService() {
             }
         }
         equalizer = null
+        equalizerSessionId = C.AUDIO_SESSION_ID_UNSET
         loudness?.let { gain ->
             runCatching {
                 gain.enabled = false
@@ -913,7 +1578,7 @@ class SplayerPlaybackService : MediaSessionService() {
  * 这里用稳定 API 的 [BitmapLoader] 接口实现，覆盖本地文件、ContentResolver 与远程图片三条路径，
  * 并对同一个 artworkUri 缓存一张位图，避免歌词重绘通知时反复解码同一张图
  * @param context - 应用上下文，用于解析 content 协议
- * @param client - 复用的 OkHttp 客户端，负责远程封面下载
+ * @param client - 复用一份 OkHttp 客户端，负责远程封面下载
  */
 private class NotificationBitmapLoader(
     private val context: Context,
@@ -1068,7 +1733,7 @@ private class NotificationBitmapLoader(
      *
      * 通知栏大图只需要几百像素，整张解码原图会白白占用堆内存
      * @param bounds - 只读尺寸的解码结果
-     * @returns 2 的幂次采样比例
+     * @returns 2 的幂次采样比
      */
     private fun sampleSizeOf(bounds: BitmapFactory.Options): Int {
         var sample = 1
@@ -1092,7 +1757,7 @@ private class NotificationBitmapLoader(
 /**
  * 原生播放插件
  *
- * 暴露给 WebView 的方法与 `src/platform/android/plugins/player.ts` 中的契约一一对应，
+ * 暴露给 WebView 的方法与 `src/platform/android/plugins/player.ts` 中的契约一一对应。
  * 播放实体在 [SplayerPlaybackService] 里，插件只做参数校验与事件转发
  */
 @CapacitorPlugin(name = "SplayerPlayer")
@@ -1112,6 +1777,9 @@ class SplayerPlayerPlugin : Plugin() {
 
         /** 通知权限请求码，结果由系统回填，插件不处理回调 */
         private const val REQUEST_POST_NOTIFICATIONS = 2001
+
+        /** 淡入淡出时长上限，防止异常配置让一次暂停拖上好几秒 */
+        private const val MAX_FADE_DURATION_MS = 2_000L
     }
 
     /**
@@ -1146,7 +1814,7 @@ class SplayerPlayerPlugin : Plugin() {
             bound.set(false)
         }
 
-        /** Media3 在 intent 缺少 SERVICE_INTERFACE 时返回空 binder，此时只能按失败处理 */
+        /** Media3 对 intent 缺少 SERVICE_INTERFACE 时返回空 binder，此时只能按失败处理 */
         override fun onNullBinding(name: ComponentName?) {
             bound.set(false)
             if (SplayerPlayerBridge.service != null) {
@@ -1198,7 +1866,7 @@ class SplayerPlayerPlugin : Plugin() {
         }
         val token = call.getString("token") ?: ""
         val autoPlay = call.getBoolean("autoPlay", true) ?: true
-        val headers = readHeaders(call)
+        val headers = readHeaders(call.getData())
         ensureNotificationPermission()
         withService(call) { service ->
             service.prepare(
@@ -1306,18 +1974,87 @@ class SplayerPlayerPlugin : Plugin() {
     /** 更新通知栏与锁屏信息 */
     @PluginMethod
     fun updateNowPlaying(call: PluginCall) {
-        val duration = call.getDouble("duration") ?: 0.0
         val liked = call.getBoolean("liked", false) ?: false
+        withService(call) { service ->
+            service.applyNowPlaying(buildMetadata(call.getData()), liked)
+            call.resolve()
+        }
+    }
+
+    /**
+     * 预置播放窗口
+     *
+     * 只用于曲尾兜底，元数据用原始曲名与歌手：冻结期间切歌时不会把上一首的歌词行当成标题
+     * @param call - items 为按播放顺序排列的后续曲目，loop 表示窗口是否覆盖完整一轮队列
+     */
+    @PluginMethod
+    fun setNextItems(call: PluginCall) {
+        val array = call.getArray("items") ?: JSArray()
+        val items = ArrayList<NextWindowItem>(array.length())
+        for (index in 0 until array.length()) {
+            val raw = array.optJSONObject(index) ?: continue
+            val url = raw.optString("url", "")
+            val mediaId = raw.optString("mediaId", "")
+            if (url.isEmpty() || mediaId.isEmpty()) continue
+            items.add(NextWindowItem(url, readHeaders(raw), mediaId, buildMetadata(raw)))
+        }
+        val loop = call.getBoolean("loop", false) == true
+        withService(call) { service ->
+            service.applyNextWindow(items, loop)
+            call.resolve()
+        }
+    }
+
+    /** 撤销预置的下一首 */
+    @PluginMethod
+    fun clearNextItem(call: PluginCall) {
+        withService(call) { service ->
+            service.clearNextItem()
+            call.resolve()
+        }
+    }
+
+    /** 同步循环模式，`one` 交给播放器循环 */
+    @PluginMethod
+    fun setRepeatMode(call: PluginCall) {
+        val mode = call.getString("mode").orEmpty()
+        withService(call) { service ->
+            service.setRepeatMode(mode)
+            call.resolve()
+        }
+    }
+
+    /**
+     * 同步淡入淡出时长
+     *
+     * 设置值为 0 表示直接切换音量，渲染层在关闭淡入淡出时正是这样下发；
+     * 只写单例字段，不绑定服务，免得应用启动阶段为存一个数字就弹出前台通知
+     * @param call - duration 为毫秒时长，缺省或非法值按 0 处理
+     */
+    @PluginMethod
+    fun setFadeDuration(call: PluginCall) {
+        val raw = call.getDouble("duration") ?: 0.0
+        SplayerPlayerBridge.fadeDurationMs = raw.toLong().coerceIn(0L, MAX_FADE_DURATION_MS)
+        call.resolve()
+    }
+
+    /**
+     * 按调用参数构造媒体元数据
+     * @param source - 带 title/artist/album/duration/coverPath/coverUrl 的调用或窗口项
+     * @returns 媒体元数据
+     */
+    private fun buildMetadata(source: JSONObject): MediaMetadata {
+        val duration = source.optDouble("duration", 0.0)
         val builder = MediaMetadata.Builder()
-            .setTitle(call.getString("title"))
-            .setArtist(call.getString("artist"))
-            .setAlbumTitle(call.getString("album"))
+            .setTitle(source.optString("title", "").ifEmpty { null })
+            .setArtist(source.optString("artist", "").ifEmpty { null })
+            .setAlbumTitle(source.optString("album", "").ifEmpty { null })
             .setDurationMs(if (duration > 0) duration.toLong() else null)
             .setIsBrowsable(false)
             .setIsPlayable(true)
         // 本地曲目用抽好的封面文件；在线曲目的封面是 Capacitor 的本地缓存地址或远程地址
-        val coverPath = call.getString("coverPath")?.takeIf { it.isNotBlank() }
-        val coverUrl = call.getString("coverUrl")?.takeIf { it.isNotBlank() }
+        val coverPath = source.optString("coverPath", "").takeIf { it.isNotEmpty() }
+        val coverUrl = source.optString("coverUrl", "").takeIf { it.isNotEmpty() }
         val artwork = when {
             coverPath != null -> Uri.fromFile(File(coverPath))
             coverUrl == null -> null
@@ -1326,17 +2063,14 @@ class SplayerPlayerPlugin : Plugin() {
         }
         Log.i("MediaNtfArtwork", "artwork=$artwork coverPath=$coverPath coverUrl=$coverUrl")
         if (artwork != null) runCatching { builder.setArtworkUri(artwork) }
-        withService(call) { service ->
-            service.applyNowPlaying(builder.build(), liked)
-            call.resolve()
-        }
+        return builder.build()
     }
 
     /**
      * 更新通知栏歌词
      *
-     * 渲染层按行推送，原生侧只做文本比较与合并刷新，不复用媒体项替换，
-     * 因此不会打断播放进度或让通知闪烁
+     * 渲染层按行推送，原生侧只比较文本并合并刷新，换行时只替换会话的元数据替身，
+     * 真播放器的媒体项与播放位置都不动，因此不会打断音频或让进度回退
      * @param call - line 为当前歌词行，next 为下一条歌词，asTitle 表示歌词当标题，可都为空串
      */
     @PluginMethod
@@ -1362,7 +2096,7 @@ class SplayerPlayerPlugin : Plugin() {
             call.reject("缺少音源地址")
             return
         }
-        val headers = readHeaders(call)
+        val headers = readHeaders(call.getData())
         Thread {
             val payload = runCatching { readMetadata(url, headers) }.getOrElse { error ->
                 mainHandler.post { call.reject(error.message ?: "元数据提取失败") }
@@ -1454,8 +2188,7 @@ class SplayerPlayerPlugin : Plugin() {
 
     /**
      * 以失败结束所有排队命令
-     * @param message - 回传给渲染层的错误文案
-     */
+     * @param message - 回传给渲染层的错误文本     */
     private fun failPending(message: String) {
         mainHandler.removeCallbacks(bindWatchdog)
         val queued = pending.toList()
@@ -1467,17 +2200,16 @@ class SplayerPlayerPlugin : Plugin() {
 
     /**
      * 读取鉴权头
-     * @param call - 当前调用
-     * @returns 请求头键值对，缺省为空
-     */
-    private fun readHeaders(call: PluginCall): Map<String, String> {
-        val raw = call.getObject("headers") ?: return emptyMap()
+     * @param source - 带 headers 字段的调用或窗口项
+     * @returns 请求头键值对，缺省为空表     */
+    private fun readHeaders(source: JSONObject): Map<String, String> {
+        val raw = source.optJSONObject("headers") ?: return emptyMap()
         val result = LinkedHashMap<String, String>()
         val keys = raw.keys()
         while (keys.hasNext()) {
             val key = keys.next()
-            val value = raw.getString(key) ?: continue
-            result[key] = value
+            if (!raw.has(key)) continue
+            result[key] = raw.optString(key, "")
         }
         return result
     }
@@ -1515,8 +2247,7 @@ class SplayerPlayerPlugin : Plugin() {
      * 读取内嵌元数据与封面
      * @param url - 本地音源地址
      * @param headers - 远程地址的鉴权头，本地文件忽略
-     * @returns 与 `NativeTrackMeta` 对应的对象
-     */
+     * @returns 与 `NativeTrackMeta` 对应的对象     */
     private fun readMetadata(url: String, headers: Map<String, String>): JSObject {
         val retriever = MediaMetadataRetriever()
         try {
@@ -1633,8 +2364,8 @@ class SplayerPlayerPlugin : Plugin() {
  * 解析 WebView 侧传入的地址
  *
  * Capacitor 把本地文件包装成 `https://localhost/_capacitor_file_/...`，
- * 播放器与通知封面都无法经本地服务访问，需要还原成 file 或 content 协议；
- * 服务与插件都要用，故放在文件级
+ * 播放器与通知封面都无法经本地服务访问，需要还原成 file 或 content 协议。
+ * 服务与插件都要用，故放在文件末尾
  * @param raw - 渲染层传入的地址
  * @returns 原生可直接打开的 Uri
  */

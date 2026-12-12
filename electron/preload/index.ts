@@ -307,6 +307,9 @@ const api = {
       ipcRenderer.invoke("system:consumePendingAudioFiles"),
     // 获取 File 对象的本地绝对路径（用于拖拽播放）
     getPathForFile: (file: File): string => webUtils.getPathForFile(file),
+    // 桌面端没有通知的运行时权限，始终按已授权处理
+    checkNotificationPermission: (): Promise<boolean> => Promise.resolve(true),
+    requestNotificationPermission: (): Promise<boolean> => Promise.resolve(true),
   },
   library: {
     // 开始扫描（默认增量）

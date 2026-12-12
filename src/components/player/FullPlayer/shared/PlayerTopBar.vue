@@ -59,7 +59,8 @@ const selectLayout = (layout: PlayerLayout): void => {
       <slot name="left" />
     </div>
     <slot name="right">
-      <div class="app-no-drag flex items-center gap-3">
+      <!-- 触摸布局把播放设置与歌词设置放在底部功能行，顶栏右侧不再挂任何入口 -->
+      <div v-if="!compact" class="app-no-drag flex items-center gap-3">
         <SPopover
           v-model:open="layoutPopoverOpen"
           trigger="click"

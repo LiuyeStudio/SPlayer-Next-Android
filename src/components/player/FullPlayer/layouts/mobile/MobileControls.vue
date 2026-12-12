@@ -1,12 +1,14 @@
 <script setup lang="ts">
-import type { DropdownMenuItem } from "@/components/ui/SDropdownMenu.vue";
 import { useMediaStore } from "@/stores/media";
 import { useStatusStore } from "@/stores/status";
 import { useSettingsStore } from "@/stores/settings";
+import type { QualityLevel } from "@/utils/quality";
+import { useDownload } from "@/composables/useDownload";
+import DownloadQualityDialog from "@/components/modals/DownloadQualityDialog.vue";
 import { useFavorite } from "@/composables/useFavorite";
 import { useProgressLyric } from "@/composables/useProgressLyric";
 import { useTimeFormat } from "@/composables/useTimeFormat";
-import { useSettingsDialog } from "@/settings/useSettingsDialog";
+import { useToastAnchor } from "@/composables/useToastAnchor";
 import { resolvePlayMode } from "@/core/player/playMode";
 import { can } from "@/platform/capabilities";
 import * as player from "@/core/player";
@@ -21,7 +23,7 @@ const media = useMediaStore();
 const status = useStatusStore();
 const settings = useSettingsStore();
 const fav = useFavorite();
-const settingsDialog = useSettingsDialog();
+const { enqueue: enqueueDownload } = useDownload();
 const { t } = useI18n();
 const { timeDisplay, toggleTimeFormat } = useTimeFormat();
 const { snapToNearestLyric } = useProgressLyric();
@@ -47,20 +49,6 @@ const modeLabel = computed(() => {
 /** 桌面歌词窗口两端都可用，能力缺失时隐藏入口 */
 const lyricSupported = can("desktopLyric");
 
-/** 「更多」菜单里的设置入口，原先挂在顶栏三点按钮上 */
-const extraMenuItems = computed<DropdownMenuItem[]>(() => [
-  { key: "player", label: t("settings.group.player") },
-  { key: "lyric", label: t("settings.group.lyric") },
-]);
-
-/**
- * 打开「更多」菜单选中的设置分类
- * @param key - 菜单项的设置分类 id
- */
-const onExtraSelect = (key: string): void => {
-  settingsDialog.show(key);
-};
-
 /**
  * 拖动结束后吸附到最近的歌词行再跳转
  * @param value - 滑块给出的目标进度（毫秒）
@@ -83,13 +71,50 @@ const toggleDesktopLyric = (): void => {
 const openComments = (): void => {
   if (track.value) status.showComments(track.value);
 };
+
+/** 下载入口只在用户开启下载功能且当前曲目可下载时出现 */
+const canDownload = computed(
+  () =>
+    !!track.value &&
+    track.value.source !== "local" &&
+    track.value.source !== "plugin" &&
+    settings.system.download.enabled,
+);
+
+/** 下载音质弹窗的开关，由下载按钮打开 */
+const qualityDialogOpen = ref(false);
+
+/** 下载按钮统一先让用户选音质，设置里的默认音质不再拦截选择 */
+const onDownloadClick = (): void => {
+  if (!track.value) return;
+  qualityDialogOpen.value = true;
+};
+
+/**
+ * 弹窗选定音质后入队，空音质表示跟随设置
+ * @param quality - 弹窗选中的音质
+ */
+const onQualitySelect = (quality: QualityLevel | ""): void => {
+  const current = track.value;
+  if (!current) return;
+  void enqueueDownload(current, quality ? { quality } : {});
+};
+
+/** 进度条上沿交给全局提示，播放页的提示落在进度条上方而不是盖住控制按钮 */
+const progressAnchorRef = shallowRef<HTMLElement | null>(null);
+useToastAnchor(progressAnchorRef, "progress");
 </script>
 
 <template>
   <div
     class="relative z-20 flex shrink-0 flex-col gap-1 px-5 pb-[calc(env(safe-area-inset-bottom)+0.875rem)] pt-1"
   >
-    <div class="flex w-full items-center gap-2" data-mobile-progress data-pager-ignore>
+    <div
+      ref="progressAnchorRef"
+      class="flex w-full items-center gap-2"
+      data-mobile-progress
+      data-pager-ignore
+    >
       <span
         class="w-9 shrink-0 text-center text-[0.6875rem] tabular-nums text-cover/50"
         @click="toggleTimeFormat"
@@ -162,17 +187,24 @@ const openComments = (): void => {
       </div>
     </div>
 
+    <!--
+      功能行：所有入口都是本行的直接 flex 子项（Toolbar 用 spread 摊平），
+      space-between 让相邻间距恒等、首个贴左、末个贴右，数量变化时自动重排；
+      gap-x-2 只是间距下限，多出的空间仍由 space-between 均分，
+      按钮超过一行容量时 flex-wrap 换行而不是把首尾挤出边缘
+    -->
     <div
-      class="flex min-h-12 w-full items-center justify-evenly"
+      class="flex min-h-12 w-full flex-wrap items-center justify-between gap-x-2 gap-y-1"
       data-mobile-actions
       data-pager-ignore
     >
       <SButton
         v-if="track"
+        data-mobile-action="comments"
         type="cover"
         variant="ghost"
         circle
-        :size="38"
+        :size="40"
         :title="t('comments.name')"
         :aria-label="t('comments.name')"
         @click="openComments"
@@ -181,10 +213,13 @@ const openComments = (): void => {
       </SButton>
       <SButton
         v-if="canFavorite"
+        data-mobile-action="favorite"
         type="cover"
         variant="ghost"
         circle
-        :size="38"
+        :size="40"
+        :title="liked ? t('liked.action.remove') : t('liked.action.add')"
+        :aria-label="liked ? t('liked.action.remove') : t('liked.action.add')"
         @click="toggleFavorite"
       >
         <template #icon>
@@ -195,11 +230,24 @@ const openComments = (): void => {
         </template>
       </SButton>
       <SButton
+        v-if="canDownload"
+        data-mobile-action="download"
+        type="cover"
+        variant="ghost"
+        circle
+        :size="40"
+        :title="t('download.button')"
+        :aria-label="t('download.button')"
+        @click="onDownloadClick"
+      >
+        <template #icon><IconLucideDownload /></template>
+      </SButton>
+      <SButton
         v-if="lyricSupported"
         type="cover"
         :variant="isDesktopLyricOpen ? 'tertiary' : 'ghost'"
         circle
-        :size="38"
+        :size="40"
         :class="isDesktopLyricOpen ? undefined : 'text-cover/50'"
         :title="t('player.desktopLyric')"
         :aria-label="t('player.desktopLyric')"
@@ -207,14 +255,13 @@ const openComments = (): void => {
       >
         <template #icon><IconLucideCaptions /></template>
       </SButton>
-      <Toolbar
-        cover
-        compact
-        :size="38"
-        :show-queue="false"
-        :extra-items="extraMenuItems"
-        @extra-select="onExtraSelect"
-      />
+      <Toolbar cover compact spread :size="40" :show-queue="false" />
     </div>
+
+    <DownloadQualityDialog
+      v-model:open="qualityDialogOpen"
+      :track="track"
+      @select="onQualitySelect"
+    />
   </div>
 </template>

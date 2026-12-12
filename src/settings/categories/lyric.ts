@@ -162,6 +162,12 @@ const lyricCategory: SettingCategory = {
           },
         },
         {
+          key: "notificationLyricAsTitle",
+          type: "switch",
+          binding: { store: "settings", path: "system.system.notificationLyricAsTitle" },
+          defaultValue: false,
+        },
+        {
           key: "adaptiveFontSize",
           type: "switch",
           binding: { store: "settings", path: "lyric.adaptiveFontSize" },

@@ -1,51 +1,78 @@
 <script setup lang="ts">
-import type { PluginInfo, PluginQuality, PluginSearchResult } from "@shared/types/plugin";
-import type { Track } from "@shared/types/player";
-import { formatElapsed, pluginErrorText } from "@/utils/pluginMessage";
+import type {
+  PluginAction,
+  PluginInfo,
+  PluginQuality,
+  PluginSearchResult,
+  SourceCapability,
+} from "@shared/types/plugin";
+import { pluginErrorText } from "@/utils/pluginMessage";
+import { supportsSearch } from "@/utils/pluginCapability";
 
 const props = defineProps<{ open: boolean; info: PluginInfo | null }>();
 const emit = defineEmits<{ (event: "update:open", value: boolean): void }>();
 
 const { t } = useI18n();
 
-/** 测试动作状态：未开始 / 进行中 / 通过 / 失败 / 不适用 */
-type TestState = "idle" | "running" | "ok" | "fail" | "skip";
+/** 测试结果状态：进行中 / 成功 / 失败 / 未声明搜索能力 */
+type TestState = "running" | "ok" | "fail" | "skip";
 
 interface Row {
   source: string;
   name: string;
-  actions: string[];
-  search: TestState;
-  searchNote: string;
-  url: TestState;
-  urlNote: string;
+  actions: PluginAction[];
+  qualities: PluginQuality[];
+  /** 是否声明了 musicSearch，决定这一行能不能测出延迟 */
+  searchable: boolean;
+  state: TestState;
+  /** 本次请求的实测往返耗时，单位毫秒 */
+  ms?: number;
+  /** 命中的候选条数 */
+  hits?: number;
+  /** 首条命中曲名，用来佐证请求确实打到了平台 */
+  firstTitle?: string;
+  /** 失败原因，已剥掉 IPC 前缀与推测性尾句 */
+  error?: string;
 }
 
-/** 单步测试的超时上限，插件动作本身有 20s 上限，这里再兜一层 */
-const STEP_TIMEOUT_MS = 25_000;
+/** 单次请求的超时上限，插件自身还有 20s 上限，这里再兜一层，避免整轮卡住 */
+const CONNECT_TIMEOUT_MS = 5000;
 
-/** 取播放地址时优先尝试的音质，插件未声明时回落到 hq */
-const QUALITY_ORDER: PluginQuality[] = ["hi-res", "lossless", "hq", "sq", "lq"];
+/** 超时错误的固定标识，展示层据此换成当前语言的文案 */
+const TIMEOUT_ERROR = "PLUGIN_TEST_TIMEOUT";
 
-/** 测试用搜索词，选一首各平台都有的歌，便于对比结果 */
+/** 测试用搜索词，选一首各平台都有的歌，便于横向对比 */
 const PROBE_KEYWORD = "晴天";
+
+/** 音质码到 i18n key 后缀的映射，插件上报的音质标识带连字符，不能直接拼进 key */
+const QUALITY_KEYS: Record<PluginQuality, string> = {
+  "hi-res": "hiRes",
+  lossless: "lossless",
+  hq: "hq",
+  sq: "sq",
+  lq: "lq",
+};
 
 const rows = ref<Row[]>([]);
 const running = ref(false);
-const totalMs = ref(0);
 
-const sources = computed<Record<string, { name: string; actions: string[] }>>(() =>
-  props.info?.status.state === "ready" ? props.info.status.sources : {},
-);
+const sources = computed<Record<string, SourceCapability>>(() => {
+  const status = props.info?.status;
+  return status?.state === "ready" ? status.sources : {};
+});
 
-/** 给任意 Promise 加超时，避免插件无响应时整轮卡住 */
-const withTimeout = async <T,>(task: Promise<T>, label: string): Promise<T> => {
+/**
+ * 给单次探测请求加超时
+ * @param task - 待执行的插件请求
+ * @returns 请求结果；超时抛出带 TIMEOUT_ERROR 标识的错误
+ */
+const withTimeout = async <T,>(task: Promise<T>): Promise<T> => {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
       task,
       new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error(`${label} 超时`)), STEP_TIMEOUT_MS);
+        timer = setTimeout(() => reject(new Error(TIMEOUT_ERROR)), CONNECT_TIMEOUT_MS);
       }),
     ]);
   } finally {
@@ -53,142 +80,61 @@ const withTimeout = async <T,>(task: Promise<T>, label: string): Promise<T> => {
   }
 };
 
-/** 插件搜索结果的曲目转成取址需要的 musicInfo */
-const toMusicInfo = (track: Track): { songmid: string; [key: string]: unknown } => ({
-  id: track.id,
-  songmid: track.id,
-  songId: track.id,
-  name: track.title,
-  singer: track.artists.map((artist) => artist.name).join("/"),
-  albumName: track.album?.name ?? "",
-  meta: { songId: track.id, picUrl: track.cover ?? null },
-});
-
-/** 取 URL 的主机名，用于结果里给出可读信息 */
-const hostOf = (url: string): string => {
-  try {
-    return new URL(url).host;
-  } catch {
-    return url;
+/**
+ * 把失败原因整理成一行可展示文案
+ * @param error - 探测请求抛出的异常
+ * @returns 超时走本地化文案，其余用清洗后的插件原始错误
+ */
+const reasonOf = (error: unknown): string => {
+  if (error instanceof Error && error.message === TIMEOUT_ERROR) {
+    return t("settings.plugins.test.reason.timeout");
   }
+  return pluginErrorText(error) || t("settings.plugins.test.reason.unknown");
 };
 
-/**
- * 拼出「文案 · 耗时」形式的行内说明
- * @param text - 该步骤的结果文案
- * @param ms - 该步骤耗时
- * @returns 展示用说明文本
- */
-const noteOf = (text: string, ms: number): string => `${text} · ${formatElapsed(ms)}`;
-
-/** 逐源执行搜索与取址测试，结果实时回填到行上 */
+/** 逐源各打一次轻量搜索，各自计时，互不影响 */
 const runTest = async (): Promise<void> => {
   const pluginId = props.info?.manifest.id;
   if (!pluginId) return;
   running.value = true;
-  totalMs.value = 0;
-  const startedAll = Date.now();
-  rows.value = Object.entries(sources.value).map(([source, capability]) => ({
-    source,
-    name: capability.name || source,
-    actions: capability.actions ?? [],
-    search: capability.actions?.includes("musicSearch") ? "running" : "skip",
-    searchNote: capability.actions?.includes("musicSearch")
-      ? ""
-      : t("settings.plugins.test.skipSearch"),
-    url: capability.actions?.includes("musicUrl") ? "running" : "skip",
-    urlNote: capability.actions?.includes("musicUrl") ? "" : t("settings.plugins.test.skipUrl"),
-  }));
+  rows.value = Object.entries(sources.value).map(([source, capability]): Row => {
+    const searchable = supportsSearch(capability);
+    return {
+      source,
+      name: capability.name || source,
+      actions: capability.actions ?? [],
+      qualities: capability.qualities ?? [],
+      searchable,
+      state: searchable ? "running" : "skip",
+    };
+  });
 
   await Promise.all(
     rows.value.map(async (row) => {
-      let picked: Track | undefined;
-      if (row.search === "running") {
-        const started = Date.now();
-        try {
-          const result = await withTimeout<PluginSearchResult>(
-            window.api.plugins.search({
-              pluginId,
-              source: row.source,
-              keyword: PROBE_KEYWORD,
-              page: 1,
-              limit: 10,
-            }),
-            `${row.source} 搜索`,
-          );
-          const elapsed = Date.now() - started;
-          const first = result.items[0];
-          if (first) {
-            picked = first;
-            row.search = "ok";
-            row.searchNote = noteOf(
-              t("settings.plugins.test.searchOk", {
-                count: result.items.length,
-                name: first.title,
-              }),
-              elapsed,
-            );
-          } else {
-            row.search = "fail";
-            row.searchNote = noteOf(t("settings.plugins.test.searchEmpty"), elapsed);
-          }
-        } catch (error) {
-          row.search = "fail";
-          row.searchNote = noteOf(
-            pluginErrorText(error) || t("settings.plugins.test.searchFail"),
-            Date.now() - started,
-          );
-        }
-      }
-
-      if (row.url !== "running") return;
-      if (!picked) {
-        // 没有搜索动作的源拿占位 id 试一次，能取到地址就说明取址链路通了
-        picked =
-          row.search === "skip"
-            ? ({ id: "1", title: PROBE_KEYWORD, artists: [] } as unknown as Track)
-            : undefined;
-      }
-      if (!picked) {
-        row.url = "skip";
-        row.urlNote = t("settings.plugins.test.urlNoSong");
-        return;
-      }
+      if (!row.searchable) return;
 
       const started = Date.now();
       try {
-        const quality = QUALITY_ORDER[2];
-        const result = await withTimeout(
-          window.api.plugins.resolveUrl({
+        const result = await withTimeout<PluginSearchResult>(
+          window.api.plugins.search({
             pluginId,
             source: row.source,
-            quality,
-            musicInfo: toMusicInfo(picked),
+            keyword: PROBE_KEYWORD,
+            page: 1,
+            limit: 10,
           }),
-          `${row.source} 取址`,
         );
-        const elapsed = Date.now() - started;
-        if (result?.url) {
-          row.url = "ok";
-          row.urlNote = noteOf(
-            t("settings.plugins.test.urlOk", { host: hostOf(result.url) }),
-            elapsed,
-          );
-        } else {
-          row.url = "fail";
-          row.urlNote = noteOf(t("settings.plugins.test.urlFail"), elapsed);
-        }
+        row.ms = Date.now() - started;
+        row.hits = result.items.length;
+        row.firstTitle = result.items[0]?.title;
+        row.state = "ok";
       } catch (error) {
-        row.url = "fail";
-        row.urlNote = noteOf(
-          pluginErrorText(error) || t("settings.plugins.test.urlFail"),
-          Date.now() - started,
-        );
+        row.error = reasonOf(error);
+        row.state = "fail";
       }
     }),
   );
 
-  totalMs.value = Date.now() - startedAll;
   running.value = false;
 };
 
@@ -210,9 +156,55 @@ watch(
 
 const empty = computed(() => !running.value && rows.value.length === 0);
 
-const passed = computed(
-  () => rows.value.filter((row) => row.search === "ok" || row.url === "ok").length,
-);
+const searchableTotal = computed(() => rows.value.filter((row) => row.searchable).length);
+
+const reachable = computed(() => rows.value.filter((row) => row.state === "ok").length);
+
+/**
+ * 行内的延迟文案：成功报实测毫秒，进行中报测试中，失败报原因，跳过时说明为什么没测
+ * @param row - 当前音源的结果行
+ * @returns 一行状态文案
+ */
+const latencyOf = (row: Row): string => {
+  switch (row.state) {
+    case "running":
+      return t("settings.plugins.test.testing");
+    case "ok":
+      return `${Math.round(row.ms ?? 0)} ms`;
+    case "fail":
+      return row.error || t("settings.plugins.test.reason.unknown");
+    default:
+      return t("settings.plugins.test.skipSearch");
+  }
+};
+
+/**
+ * 命中详情：说明这次搜索真的通到了平台
+ * @param row - 当前音源的结果行
+ * @returns 命中条数与首条曲名，未成功时为空
+ */
+const detailOf = (row: Row): string => {
+  if (row.state !== "ok") return "";
+  if (!row.hits) return t("settings.plugins.test.searchEmpty");
+  return t("settings.plugins.test.searchOk", { count: row.hits, name: row.firstTitle ?? "" });
+};
+
+/**
+ * 拼出该音源支持的音质名
+ * @param qualities - 插件声明的音质
+ * @returns 以间隔点分隔的音质名
+ */
+const qualityText = (qualities: PluginQuality[]): string =>
+  qualities
+    .map((quality) => t(`settings.plugins.test.qualityName.${QUALITY_KEYS[quality]}`))
+    .join(" · ");
+
+/**
+ * 读取动作的展示名
+ * @param action - 插件声明支持的动作
+ * @returns 当前语言下的能力名
+ */
+const actionText = (action: PluginAction): string => t(`settings.plugins.test.action.${action}`);
 </script>
 
 <template>
@@ -233,9 +225,59 @@ const passed = computed(
         :key="row.source"
         class="flex flex-col gap-2 rounded-xl border border-solid border-outline-variant/25 bg-on-surface/4 px-3 py-2.5"
       >
-        <div class="flex items-center gap-2">
-          <span class="text-sm font-semibold text-on-surface">{{ row.name }}</span>
+        <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <span class="min-w-0 break-words text-sm font-semibold text-on-surface">
+            {{ row.name }}
+          </span>
           <STag size="tiny" round variant="soft" type="primary">{{ row.source }}</STag>
+          <STag size="tiny" round variant="soft" :type="row.searchable ? 'success' : 'default'">
+            {{
+              t(
+                row.searchable
+                  ? "settings.plugins.test.supportSearch"
+                  : "settings.plugins.test.noSearch",
+              )
+            }}
+          </STag>
+        </div>
+
+        <div class="flex items-start gap-2 text-xs">
+          <span class="shrink-0 text-on-surface-variant/50">
+            {{ t("settings.plugins.test.latency") }}
+          </span>
+          <SLoading v-if="row.state === 'running'" class="mt-0.5 size-3.5 shrink-0" />
+          <IconMaterialSymbolsCheckCircleRounded
+            v-else-if="row.state === 'ok'"
+            class="mt-0.5 size-3.5 shrink-0 text-green-600"
+          />
+          <IconMaterialSymbolsCancelRounded
+            v-else-if="row.state === 'fail'"
+            class="mt-0.5 size-3.5 shrink-0 text-red-500"
+          />
+          <IconLucideMinus v-else class="mt-0.5 size-3.5 shrink-0 text-on-surface-variant/40" />
+          <span
+            :title="latencyOf(row)"
+            class="min-w-0 flex-1 break-words leading-relaxed"
+            :class="
+              row.state === 'fail'
+                ? 'text-red-500'
+                : row.state === 'ok'
+                  ? 'font-medium text-on-surface'
+                  : 'text-on-surface-variant'
+            "
+          >
+            {{ latencyOf(row) }}
+          </span>
+        </div>
+
+        <p
+          v-if="detailOf(row)"
+          class="m-0 break-words text-xs leading-relaxed text-on-surface-variant/60"
+        >
+          {{ detailOf(row) }}
+        </p>
+
+        <div v-if="row.actions.length || row.qualities.length" class="flex flex-wrap gap-1">
           <STag
             v-for="action in row.actions"
             :key="action"
@@ -244,62 +286,19 @@ const passed = computed(
             variant="soft"
             type="default"
           >
-            {{ action }}
+            {{ actionText(action) }}
           </STag>
-        </div>
-
-        <div class="flex items-start gap-2 text-xs">
-          <span class="w-14 shrink-0 text-on-surface-variant/50">
-            {{ t("settings.plugins.test.search") }}
-          </span>
-          <SLoading v-if="row.search === 'running'" class="mt-0.5 size-3.5 shrink-0" />
-          <IconMaterialSymbolsCheckCircleRounded
-            v-else-if="row.search === 'ok'"
-            class="mt-0.5 size-3.5 shrink-0 text-green-600"
-          />
-          <IconMaterialSymbolsCancelRounded
-            v-else-if="row.search === 'fail'"
-            class="mt-0.5 size-3.5 shrink-0 text-red-500"
-          />
-          <IconLucideMinus v-else class="mt-0.5 size-3.5 shrink-0 text-on-surface-variant/40" />
-          <span
-            :title="row.searchNote"
-            class="min-w-0 flex-1 whitespace-pre-wrap break-words leading-relaxed text-on-surface-variant"
-          >
-            {{ row.searchNote || "—" }}
-          </span>
-        </div>
-
-        <div class="flex items-start gap-2 text-xs">
-          <span class="w-14 shrink-0 text-on-surface-variant/50">
-            {{ t("settings.plugins.test.url") }}
-          </span>
-          <SLoading v-if="row.url === 'running'" class="mt-0.5 size-3.5 shrink-0" />
-          <IconMaterialSymbolsCheckCircleRounded
-            v-else-if="row.url === 'ok'"
-            class="mt-0.5 size-3.5 shrink-0 text-green-600"
-          />
-          <IconMaterialSymbolsCancelRounded
-            v-else-if="row.url === 'fail'"
-            class="mt-0.5 size-3.5 shrink-0 text-red-500"
-          />
-          <IconLucideMinus v-else class="mt-0.5 size-3.5 shrink-0 text-on-surface-variant/40" />
-          <span
-            :title="row.urlNote"
-            class="min-w-0 flex-1 whitespace-pre-wrap break-words leading-relaxed text-on-surface-variant"
-          >
-            {{ row.urlNote || "—" }}
-          </span>
+          <STag v-if="row.qualities.length" size="tiny" round variant="soft" type="default">
+            {{ t("settings.plugins.test.quality", { list: qualityText(row.qualities) }) }}
+          </STag>
         </div>
       </div>
 
-      <p v-if="rows.length && !running" class="m-0 text-xs text-on-surface-variant/50">
+      <p v-if="!running && rows.length" class="m-0 text-xs text-on-surface-variant/50">
         {{
-          t("settings.plugins.test.summary", {
-            passed,
-            total: rows.length,
-            time: formatElapsed(totalMs),
-          })
+          searchableTotal
+            ? t("settings.plugins.test.summary", { ok: reachable, total: searchableTotal })
+            : t("settings.plugins.test.noSearchableSources")
         }}
       </p>
     </div>

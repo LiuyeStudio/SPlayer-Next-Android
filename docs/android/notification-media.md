@@ -152,3 +152,12 @@ Kotlin 编译按分工约定留到构建窗口开放后执行。所有用到的 
 - 歌词行取自渲染层 lyric store；切歌瞬间到新歌词解析完成之间正文只有歌手，属预期。
 - 通知文案里的 `歌手 · 歌词` 只用固定分隔符，未做 i18n 分隔符适配。
 - `docs/android/playback.md` 未改动（避免与其他并行改动冲突），本项目说明以本文为准。
+
+## 六、2026-12-12 修订：改用 Media3 默认通知卡
+
+第三～五节描述的自绘卡（`SplayerNotificationProvider` + `NotificationCard.kt` + `res/layout/notification_card.xml` + `receiveNotificationEvent`）已整体删除，原因与结论如下：
+
+- 自绘卡用 RemoteViews 自己画进度条，数据由渲染层 `pushNowPlaying` / `receiveNotificationEvent` 推送；页面切后台被回收后没有推送，进度条就停更，且自绘卡的展开态与系统媒体卡布局在部分 ROM 上无法融合。
+- 现在直接使用 Media3 的 `DefaultMediaNotificationProvider`（`SplayerPlaybackService.kt` 里 `NotificationChannelInfo(CHANNEL_ID_PLAYBACK, CHANNEL_ID_PLAYBACK, IMPORTANCE_LOW)`、`setNotificationId(NOTIFICATION_ID)`），通知仍带 `android.template=android.app.Notification$MediaStyle` 与 `android.mediaSession=Token(...)`，进度与播放状态全由 `MediaSession.PlaybackState` 驱动，主进程持有会话，渲染层是否活着与此无关。
+- 后台实测（emulator-5554，Android 13）：HOME 后 t0 `state=3 position=50343` → 30s `76495` → 2min `174842`，通知卡片 10s 间隔截图在时间数字与进度条行（`y=944..956`）有像素变化；前台播放 PSS 从自绘卡时代的 119279 降到 111059（后台 2min 为 120256）。
+- 渲染进程被杀不再终止音频：`WebView.setRendererPriorityPolicy(RENDERER_PRIORITY_IMPORTANT, true)` + `MainActivity` 里注册 `WebViewListener.onRenderProcessGone` 返回 true，主进程继续持有会话；页面重建后由 `restoreLastTrack()` 调 `player.adoptNativeSession()` 接管仍在播放的原生会话（`state=playing` 时不再重新 `load`），实测重载前后会话 `position` 从 20440 连续到 32013、`reloadProbe` 变化说明 WebView 确实重建而播放未中断。

@@ -8,6 +8,7 @@ import { useDataStore } from "@/stores/data";
 import { useUserStore } from "@/stores/user";
 import { can } from "@/platform/capabilities";
 import SongList from "@/components/list/SongList.vue";
+import { useBatchToggle } from "@/composables/useBatchToggle";
 import * as player from "@/core/player";
 import IconLucideRefreshCw from "~icons/lucide/refresh-cw";
 import IconLucideListChecks from "~icons/lucide/list-checks";
@@ -90,16 +91,16 @@ const songListRef = shallowRef<InstanceType<typeof SongList> | null>(null);
 /** 更多操作菜单 */
 const moreMenuItems = computed<DropdownMenuItem[]>(() => [
   { key: "refresh", label: t("daily.refresh"), icon: markRaw(IconLucideRefreshCw) },
-  { key: "batch", label: t("songList.batch.manage"), icon: markRaw(IconLucideListChecks) },
 ]);
+
+/** 顶栏批量管理按钮：进入 / 退出多选 */
+const { batchActive, toggleBatch } = useBatchToggle(songListRef);
 
 /** 处理更多操作 */
 const handleMore = (key: string): void => {
   if (key === "refresh") {
     selectedKey.value = "today";
     data.ensureDailyRecommend(true);
-  } else if (key === "batch") {
-    songListRef.value?.enterBatch();
   }
 };
 
@@ -182,6 +183,25 @@ watch(
                   <IconLucidePlay />
                 </template>
                 <span class="lt-compact:sr-only">{{ t("common.playAll") }}</span>
+              </SButton>
+              <SButton
+                data-batch-toggle
+                variant="secondary"
+                circle
+                :type="batchActive ? 'primary' : 'default'"
+                :aria-pressed="batchActive"
+                :disabled="!user.isLoggedIn"
+                :title="
+                  batchActive ? t('songList.batch.exitSelection') : t('songList.batch.manage')
+                "
+                :aria-label="
+                  batchActive ? t('songList.batch.exitSelection') : t('songList.batch.manage')
+                "
+                @click="toggleBatch"
+              >
+                <template #icon>
+                  <IconLucideListChecks />
+                </template>
               </SButton>
               <SDropdownMenu :items="moreMenuItems" align="start" @select="handleMore">
                 <template #trigger>

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { SettingCategory } from "@/types/settings-schema";
 import type { SMenuItem } from "@/components/ui/SMenu.vue";
+import { useResponsiveLayout } from "@/composables/useResponsiveLayout";
 
 const props = defineProps<{
   categories: SettingCategory[];
@@ -23,13 +24,17 @@ const menuItems = computed<SMenuItem[]>(() =>
     to: props.linkBase ? `${props.linkBase}${cat.id}` : undefined,
   })),
 );
+
+/** 竖屏手机上去掉当前分类的高亮，宽屏保留底色与文字强调作为定位指示 */
+const { isCompact } = useResponsiveLayout();
+const activeVariant = computed(() => (isCompact.value ? "none" : "neutral"));
 </script>
 
 <template>
   <SMenu
     :items="menuItems"
     :model-value="activeId"
-    active-variant="neutral"
+    :active-variant="activeVariant"
     center-active-on-mount
     @select="emit('select', $event)"
   />

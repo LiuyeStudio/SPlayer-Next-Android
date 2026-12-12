@@ -73,6 +73,8 @@ declare global {
         onOpenFiles: (callback: (files: string[]) => void) => () => void;
         consumePendingAudioFiles: () => Promise<string[]>;
         getPathForFile: (file: File) => string;
+        checkNotificationPermission: () => Promise<boolean>;
+        requestNotificationPermission: () => Promise<boolean>;
       };
       library: LibraryApi;
       playlist: PlaylistApi;

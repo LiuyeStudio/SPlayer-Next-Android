@@ -1,6 +1,7 @@
 <script setup lang="ts">
 defineOptions({ name: "Liked" });
 
+import type { Component } from "vue";
 import type { PlaybackContext, Track } from "@shared/types/player";
 import type { ContentScope } from "@/types/collection";
 import type { DropdownMenuItem } from "@/components/ui/SDropdownMenu.vue";
@@ -9,9 +10,22 @@ import { useLibraryStore } from "@/stores/library";
 import { useUserStore } from "@/stores/user";
 import { useStatusStore } from "@/stores/status";
 import SongList from "@/components/list/SongList.vue";
+import { useBatchToggle } from "@/composables/useBatchToggle";
 import * as player from "@/core/player";
+import IconLucideCloud from "~icons/lucide/cloud";
+import IconLucideHardDrive from "~icons/lucide/hard-drive";
 import IconLucideListChecks from "~icons/lucide/list-checks";
 import IconLucideRefreshCw from "~icons/lucide/refresh-cw";
+
+/** 来源切换项：文案只给读屏与悬浮提示，可见部分用图标，窄屏下不再挤压标题行 */
+interface ScopeTab {
+  /** 来源标识 */
+  key: ContentScope;
+  /** 读屏与提示文案 */
+  label: string;
+  /** 图标组件 */
+  icon: Component;
+}
 
 const { t } = useI18n();
 const library = useLibraryStore();
@@ -21,22 +35,39 @@ const status = useStatusStore();
 /** 在线能力是否可用，移动端为 false */
 const onlineAvailable = can("onlinePlatform");
 
+/** 在线 tab 需要登录态：未登录时只保留纯本地的「本地喜欢」 */
+const onlineTabAvailable = computed(() => onlineAvailable && user.isLoggedIn);
+
 /** 当前 tab */
 const tab = computed({
   get: () => status.likedPageTab,
   set: (v: ContentScope) => (status.likedPageTab = v),
 });
 
-const tabs = computed(() => {
-  const list = [
-    { key: "local", label: t("liked.tabs.local") },
-    { key: "online", label: t("liked.tabs.online") },
+const tabs = computed<ScopeTab[]>(() => {
+  const list: ScopeTab[] = [
+    { key: "local", label: t("liked.tabs.local"), icon: markRaw(IconLucideHardDrive) },
+    { key: "online", label: t("liked.tabs.online"), icon: markRaw(IconLucideCloud) },
   ];
-  return onlineAvailable ? list : list.filter((item) => item.key !== "online");
+  return onlineTabAvailable.value ? list : list.filter((item) => item.key !== "online");
 });
 
-/** 在线能力不可用时把持久化的在线 tab 回落到本地 */
-if (!onlineAvailable && tab.value === "online") tab.value = "local";
+/**
+ * 切换来源
+ * @param key - 目标来源
+ */
+const selectTab = (key: ContentScope): void => {
+  tab.value = key;
+};
+
+/** 在线 tab 不可用时把持久化的在线 tab 回落到本地，覆盖登出与冷启动 */
+watch(
+  onlineTabAvailable,
+  (available) => {
+    if (!available && tab.value === "online") tab.value = "local";
+  },
+  { immediate: true },
+);
 
 const searchQuery = ref("");
 
@@ -103,20 +134,14 @@ const moreMenuItems = computed<DropdownMenuItem[]>(() => {
       icon: markRaw(IconLucideRefreshCw),
     });
   }
-  items.push({
-    key: "batch",
-    label: t("songList.batch.manage"),
-    icon: markRaw(IconLucideListChecks),
-  });
   return items;
 });
 
+/** 顶栏批量管理按钮：进入 / 退出多选 */
+const { batchActive, toggleBatch } = useBatchToggle(songListRef);
+
 const handleMoreMenu = (key: string): void => {
-  if (key === "refresh") {
-    user.ensureLikedPlaylist(true);
-  } else if (key === "batch") {
-    songListRef.value?.enterBatch();
-  }
+  if (key === "refresh") user.ensureLikedPlaylist(true);
 };
 </script>
 
@@ -141,7 +166,7 @@ const handleMoreMenu = (key: string): void => {
         </div>
       </div>
       <div class="flex items-center justify-between gap-4">
-        <div class="flex items-center gap-3">
+        <div class="flex shrink-0 items-center gap-3">
           <SButton
             type="primary"
             variant="secondary"
@@ -154,7 +179,33 @@ const handleMoreMenu = (key: string): void => {
             </template>
             <span class="lt-compact:sr-only">{{ t("common.playAll") }}</span>
           </SButton>
-          <SDropdownMenu :items="moreMenuItems" align="start" @select="handleMoreMenu">
+          <SButton
+            data-batch-toggle
+            variant="secondary"
+            circle
+            :type="batchActive ? 'primary' : 'default'"
+            :aria-pressed="batchActive"
+            :disabled="
+              tab === 'local'
+                ? localTracks.length === 0
+                : !user.isLoggedIn || user.likedPlaylistTracks.length === 0
+            "
+            :title="batchActive ? t('songList.batch.exitSelection') : t('songList.batch.manage')"
+            :aria-label="
+              batchActive ? t('songList.batch.exitSelection') : t('songList.batch.manage')
+            "
+            @click="toggleBatch"
+          >
+            <template #icon>
+              <IconLucideListChecks />
+            </template>
+          </SButton>
+          <SDropdownMenu
+            v-if="moreMenuItems.length > 0"
+            :items="moreMenuItems"
+            align="start"
+            @select="handleMoreMenu"
+          >
             <template #trigger>
               <SButton variant="secondary" circle>
                 <template #icon>
@@ -164,21 +215,43 @@ const handleMoreMenu = (key: string): void => {
             </template>
           </SDropdownMenu>
         </div>
-        <div class="flex items-center gap-3">
+        <div class="flex min-w-0 flex-1 items-center justify-end gap-2">
           <SInput
             v-model="searchQuery"
             :placeholder="t('common.search')"
             clearable
             round
-            class="w-40 focus-within:w-56"
+            class="w-0 min-w-0 flex-1 max-w-56"
             data-search-input
           >
             <template #prefix>
               <IconLucideSearch class="size-4 text-on-surface-variant/40 shrink-0" />
             </template>
           </SInput>
-          <div v-if="onlineAvailable" class="w-48 lt-compact:w-36">
-            <STabs v-model="tab" :tabs="tabs" type="segment" round />
+          <div
+            v-if="onlineAvailable"
+            role="group"
+            :aria-label="`${t('liked.tabs.local')} / ${t('liked.tabs.online')}`"
+            class="flex shrink-0 items-center rounded-full bg-on-surface/3 p-0.5"
+          >
+            <SButton
+              v-for="item in tabs"
+              :key="item.key"
+              :data-liked-scope="item.key"
+              :type="tab === item.key ? 'primary' : 'default'"
+              :variant="tab === item.key ? 'tertiary' : 'ghost'"
+              circle
+              :size="36"
+              :title="item.label"
+              :aria-label="item.label"
+              :aria-pressed="tab === item.key"
+              :class="tab === item.key ? undefined : 'text-on-surface-variant/70'"
+              @click="selectTab(item.key)"
+            >
+              <template #icon>
+                <component :is="item.icon" />
+              </template>
+            </SButton>
           </div>
         </div>
       </div>

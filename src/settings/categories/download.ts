@@ -32,13 +32,14 @@ const downloadCategory: SettingCategory = {
           type: "select",
           binding: { store: "settings", path: "system.download.quality" },
           options: [
+            { value: "", labelKey: "settings.downloadQuality.followDefault" },
             { value: "hi-res", label: "Hi-Res" },
             { value: "lossless", label: "Lossless" },
             { value: "hq", label: "HQ" },
             { value: "sq", label: "SQ" },
             { value: "lq", label: "LQ" },
           ],
-          defaultValue: "lossless",
+          defaultValue: "",
         },
         {
           key: "downloadUsePlayback",

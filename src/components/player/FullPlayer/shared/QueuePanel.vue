@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import QueueList from "./QueueList.vue";
+import QueueList from "@/components/player/shared/QueueList.vue";
 import { useResponsiveLayout } from "@/composables/useResponsiveLayout";
 
 const emit = defineEmits<{ close: [] }>();

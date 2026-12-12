@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { Track } from "@shared/types/player";
-import { buildPluginMusicInfo, flattenPluginOrigin, resolveLxQuality } from "./pluginMusicInfo";
+import {
+  buildPluginMusicInfo,
+  flattenPluginOrigin,
+  resolveLxQuality,
+  unwrapPluginTrackId,
+} from "./pluginMusicInfo";
 
 /** 构造一条用于取址的曲目 */
 const trackOf = (patch: Partial<Track> = {}): Track => ({
@@ -130,5 +135,28 @@ describe("flattenPluginOrigin", () => {
 
   it("缺省时返回空对象", () => {
     expect(flattenPluginOrigin(undefined)).toEqual({});
+  });
+});
+
+describe("unwrapPluginTrackId", () => {
+  it("还原宿主拼出来的插件曲目 id", () => {
+    expect(unwrapPluginTrackId("plugin:huanyin:wy:186016")).toBe("186016");
+    expect(unwrapPluginTrackId("plugin:huanyin:tx:0039MnYb0qxYhV")).toBe("0039MnYb0qxYhV");
+  });
+
+  it("源内 id 自带冒号时整体保留", () => {
+    expect(unwrapPluginTrackId("plugin:p1:kg:aa%3Abb")).toBe("aa:bb");
+  });
+
+  it("普通 id 原样返回", () => {
+    expect(unwrapPluginTrackId("186016")).toBe("186016");
+    expect(unwrapPluginTrackId("plugin:p1")).toBe("plugin:p1");
+  });
+
+  it("取址时不会把复合 id 写进 musicInfo", () => {
+    const info = buildPluginMusicInfo(trackOf({ id: "plugin:p1:wy:186016" }), "wy", "hq");
+    expect(info.id).toBe("186016");
+    expect(info.songmid).toBe("186016");
+    expect(info.songId).toBe("186016");
   });
 });

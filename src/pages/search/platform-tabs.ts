@@ -1,6 +1,7 @@
 import type { Platform } from "@shared/types/platform";
 import type { PluginInfo, PluginStatus, SourceCapability } from "@shared/types/plugin";
 import { resolveAlias, uniquifyAliases } from "@/pages/search/aliases";
+import { supportsSearch } from "@/utils/pluginCapability";
 
 /** 平台 tab 不可用的原因，保留可选中项时用它说明现状 */
 export type PlatformTabReason = "loading" | "error" | "disabled" | "unloaded" | "unsupported";
@@ -98,9 +99,6 @@ const OFFICIAL_SOURCE_MAP: Record<string, Platform> = {
   kugou: "kugou",
 };
 
-/** 参与平台聚合的音源动作，其余动作的音源不进平台列表 */
-const PLAYABLE_ACTIONS: readonly string[] = ["musicSearch", "musicUrl"];
-
 /** 不可用原因的展示优先级，越靠前越能解释现状 */
 const REASON_PRIORITY: readonly PlatformTabReason[] = ["disabled", "error", "loading", "unloaded"];
 
@@ -169,7 +167,8 @@ export const collectPluginEntries = (
     const sources =
       info.status.state === "ready" ? info.status.sources : (knownSources[pluginId] ?? {});
     for (const [source, capability] of Object.entries(sources)) {
-      if (!capability.actions.some((action) => PLAYABLE_ACTIONS.includes(action))) continue;
+      // 脚本没声明搜索时，这个平台 tab 点开必然是空的
+      if (!supportsSearch(capability)) continue;
       const title =
         capability.name === pluginName
           ? `${capability.name} (${pluginId}/${source})`
@@ -179,7 +178,7 @@ export const collectPluginEntries = (
         pluginName,
         source,
         name: capability.name,
-        searchable: capability.actions.includes("musicSearch"),
+        searchable: supportsSearch(capability),
         state: info.status.state,
         ...(reason ? { reason } : {}),
         title,
@@ -257,7 +256,7 @@ const groupReason = (group: PluginGroup): PlatformTabReason => {
   for (const reason of REASON_PRIORITY) {
     if (group.entries.some((entry) => entry.reason === reason)) return reason;
   }
-  // 音源都就绪却没有一条能出结果：只实现了取址，且没有对应的官方平台兜底
+  // 条目既不能出结果又给不出状态原因时，用 unsupported 说明现状
   return "unsupported";
 };
 

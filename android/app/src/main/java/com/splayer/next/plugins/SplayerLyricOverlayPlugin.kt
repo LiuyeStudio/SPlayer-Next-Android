@@ -3,6 +3,7 @@ package com.splayer.next.plugins
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import android.util.Log
 import com.getcapacitor.JSObject
 import com.getcapacitor.Plugin
 import com.getcapacitor.PluginCall
@@ -20,6 +21,11 @@ import com.splayer.next.overlay.OverlayStyle
  */
 @CapacitorPlugin(name = "SplayerLyricOverlay")
 class SplayerLyricOverlayPlugin : Plugin() {
+    /** 日志标签 */
+    private companion object {
+        private const val TAG = "SplayerLyricOverlay"
+    }
+
     /** 浮窗实例，惰性创建，隐藏后保留样式与位置 */
     private var overlay: LyricOverlayView? = null
 
@@ -80,9 +86,17 @@ class SplayerLyricOverlayPlugin : Plugin() {
             }
             val added = ensureOverlay().show()
             if (!added) {
-                call.resolve(JSObject().put("ok", false).put("error", "window-rejected"))
+                // show() 失败后权限可能刚被系统回收，此时仍报 window-rejected 会让渲染层
+                // 跳过授权引导（那条分支没有任何提示），所以按最新权限状态决定失败原因
+                val error =
+                    if (Settings.canDrawOverlays(context)) "window-rejected" else "overlay-permission"
+                Log.w(TAG, "浮窗显示失败：$error")
+                call.resolve(JSObject().put("ok", false).put("error", error))
                 return@executeOnMainThread
             }
+            // 浮窗每次打开都是解锁状态，这里把解锁结果写回渲染层；否则渲染层会用上次
+            // 保存的 locked 再推一次样式，刚打开的浮窗立刻又变回锁死、拖不动
+            notifyListeners("lockChanged", JSObject().put("locked", false))
             call.resolve(JSObject().put("ok", true))
         }
     }
@@ -172,13 +186,42 @@ class SplayerLyricOverlayPlugin : Plugin() {
                     align = call.getString("align").orEmpty(),
                     opacity = call.getFloat("opacity") ?: 1f,
                     wordByWord = call.getBoolean("wordByWord", true) ?: true,
+                    animation = call.getBoolean("animation", true) ?: true,
                     locked = call.getBoolean("locked", false) ?: false,
                     labelLock = call.getString("labelLock").orEmpty(),
                     labelUnlock = call.getString("labelUnlock").orEmpty(),
                     labelClose = call.getString("labelClose").orEmpty(),
+                    vertical = call.getBoolean("vertical", false) ?: false,
+                    labelOrientation = call.getString("labelOrientation").orEmpty(),
+                    labelLocked = call.getString("labelLocked").orEmpty(),
+                    maxWidth = call.getInt("maxWidth") ?: 0,
+                    maxHeight = call.getInt("maxHeight") ?: 0,
                 ),
             )
             call.resolve()
+        }
+    }
+
+    /**
+     * 读取逐字推进的帧统计，用于量化掉帧比例
+     * @param call - 当前调用，参数 reset 为 true 时读完清零
+     */
+    @PluginMethod
+    fun getPerfStats(call: PluginCall) {
+        bridge.executeOnMainThread {
+            val view = overlay ?: run {
+                call.resolve(JSObject().put("available", false))
+                return@executeOnMainThread
+            }
+            val stats = view.perfStats(call.getBoolean("reset", false) ?: false)
+            call.resolve(
+                JSObject()
+                    .put("available", true)
+                    .put("frames", stats.frames)
+                    .put("jankFrames", stats.jankFrames)
+                    .put("textUpdates", stats.textUpdates)
+                    .put("lineUpdates", stats.lineUpdates),
+            )
         }
     }
 
@@ -226,6 +269,9 @@ class SplayerLyricOverlayPlugin : Plugin() {
             onCloseTapped = {
                 overlay?.hide()
                 notifyListeners("closed", JSObject())
+            },
+            onOrientationToggled = { vertical ->
+                notifyListeners("orientationChanged", JSObject().put("vertical", vertical))
             },
         ).also { overlay = it }
 }

@@ -137,6 +137,13 @@ PCM 备用槽位也没有交叉淡入，`transitionPrepared` 只能立即切歌�
   单声道数据同时填 `ldata` / `rdata`，渲染层按索引读取，缺失索引按 0 处理
 - 均衡器：`android.media.audiofx.Equalizer` 的 10 段 `setBandLevel`；
   前置增益没有对应环节，用 `LoudnessEnhancer` 近似
+- 音频特效必须可失败：`Equalizer` / `LoudnessEnhancer` / `Visualizer` 在会话未激活、
+  输出换路或效果被系统剥离时会抛 `RuntimeException: AudioEffect: set/get parameter error`
+  （实测在主线程直接 FATAL，进程崩溃后音频停止、通知栏冻结在旧进度）。因此
+  `applyEqualizer` 与 `setFftEnabled` 全部包在 `runCatching` 里，失败只记
+  `SplayerPlaybackService` 日志并释放旧效果器；`releaseEqualizer` 会把
+  `equalizerSessionId` 重置为 `C.AUDIO_SESSION_ID_UNSET`，下一次 `setEqualizer`
+  到来时按新会话重建
 - 元数据：`MediaMetadataRetriever` 读内嵌标题/艺术家/专辑/时长/码率/采样率/位深与内嵌封面；
   采样率与位深需要 Android 12+，低版本返回 0
 - 封面落盘：`cacheDir/covers/<sha256 前 32 位>.jpg`，目录上限 400 个文件，

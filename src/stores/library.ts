@@ -154,6 +154,16 @@ export const useLibraryStore = defineStore("library", () => {
     scanProgress.value = null;
   };
 
+  /** 是否已自动补过空库扫描，避免空曲库时每次进页都全量扫描 */
+  let initialScanRequested = false;
+
+  /** 空曲库时自动全量扫描一次，已有曲目或已配置目录为空时跳过 */
+  const ensureInitialScan = async (): Promise<void> => {
+    if (initialScanRequested || tracks.value.length > 0 || scanDirs.value.length === 0) return;
+    initialScanRequested = true;
+    await startScan(false);
+  };
+
   /** 添加扫描目录 */
   const addScanDir = async (): Promise<{ success: boolean; error?: string }> => {
     const res = await window.api.library.addScanDir();
@@ -337,6 +347,7 @@ export const useLibraryStore = defineStore("library", () => {
     toggleLike,
     load,
     startScan,
+    ensureInitialScan,
     cancelScan,
     addScanDir,
     removeScanDir,

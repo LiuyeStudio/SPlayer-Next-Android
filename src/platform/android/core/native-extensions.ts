@@ -7,8 +7,8 @@ import { storePlugin } from "../plugins/store";
  * 读取字体、冷启动 Intent 队列）由原生侧按需追加同名方法，缺失时上层必须降级
  */
 export interface SplayerStoreExtensions {
-  /** 打开系统的应用设置页 */
-  openAppSettings?: () => Promise<void>;
+  /** 打开系统的应用设置页，ok 表示系统页面是否真的被拉起 */
+  openAppSettings?: () => Promise<{ ok: boolean }>;
   /** 读取系统字体族列表 */
   listFonts?: () => Promise<{ fonts: string[] }>;
   /** 重启当前 Activity */
@@ -19,6 +19,10 @@ export interface SplayerStoreExtensions {
   consumePendingAudioFiles?: () => Promise<{ paths: string[] }>;
   /** 取出并清空冷启动协议 URL */
   consumePendingProtocolUrl?: () => Promise<{ url: string | null }>;
+  /** 查询通知权限是否可用 */
+  checkNotificationPermission?: () => Promise<{ granted: boolean }>;
+  /** 申请通知权限，弹框结束后返回最新状态 */
+  requestNotificationPermission?: () => Promise<{ granted: boolean }>;
 }
 
 /** 可选扩展的调用结果 */

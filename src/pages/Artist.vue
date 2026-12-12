@@ -9,11 +9,11 @@ import { fetchArtistSongs } from "@/apis/artist/netease";
 import { fetchQQMusicArtistSongs } from "@/apis/artist/qqmusic";
 import { navigateToAlbum } from "@/utils/navigate";
 import SongList from "@/components/list/SongList.vue";
+import { useBatchToggle } from "@/composables/useBatchToggle";
 import { formatTime } from "@/utils/time";
 import { coverTransitionActive, getCoverPreview } from "@/services/coverTransition";
 import * as player from "@/core/player";
 import artistFallback from "@/assets/images/artist.jpg";
-import type { DropdownMenuItem } from "@/components/ui/SDropdownMenu.vue";
 import IconLucideListChecks from "~icons/lucide/list-checks";
 
 const { t } = useI18n();
@@ -187,14 +187,8 @@ const searchQuery = ref("");
 /** 歌曲列表引用 */
 const songListRef = shallowRef<InstanceType<typeof SongList> | null>(null);
 
-/** 更多菜单 */
-const moreMenuItems = computed<DropdownMenuItem[]>(() => [
-  { key: "batchManage", label: t("songList.batch.manage"), icon: IconLucideListChecks },
-]);
-
-const handleMoreMenu = (key: string) => {
-  if (key === "batchManage") songListRef.value?.enterBatch();
-};
+/** 顶栏批量管理按钮：进入 / 退出多选 */
+const { batchActive, toggleBatch } = useBatchToggle(songListRef);
 
 type ArtistTab = "songs" | "albums";
 
@@ -238,115 +232,123 @@ const albumItems = computed<CoverItem[]>(() => {
     <!-- 头部信息 -->
     <div v-if="artist || preview" class="shrink-0 px-5 pb-2 lt-compact:px-4">
       <div
-        class="flex mt-2 transition-[gap,margin] duration-300"
-        :class="collapsed ? 'gap-3 mb-3' : 'gap-5 mb-4'"
+        class="flex flex-col mt-2 transition-[gap,margin] duration-300"
+        :class="collapsed ? 'gap-3 mb-3' : 'gap-5 lt-compact:gap-3 mb-4'"
       >
-        <!-- 头像 -->
-        <DetailCover
-          :src="avatarSource"
-          :fallback="preview?.cover ?? artistFallback"
-          :alt="artistName"
-          data-cover-hero
-          class="shrink-0 rounded-full transition-[width,height] duration-300"
-          :class="collapsed ? 'size-20' : 'size-40 lt-compact:size-28'"
-        />
-        <!-- 信息 -->
-        <div class="flex-1 flex flex-col min-w-0 py-1">
-          <div
-            class="flex flex-col transition-[gap] duration-300"
-            :class="collapsed ? 'gap-0.5' : 'gap-2'"
-          >
-            <h1
-              class="font-bold text-on-surface truncate lh-normal transition-[font-size,line-height] duration-300"
-              :class="collapsed ? 'text-xl' : 'text-3xl lt-compact:text-xl'"
-            >
-              {{ artistName }}
-            </h1>
+        <div
+          class="flex transition-[gap] duration-300"
+          :class="collapsed ? 'gap-3' : 'gap-5 lt-compact:gap-3'"
+        >
+          <!-- 头像 -->
+          <DetailCover
+            :src="avatarSource"
+            :fallback="preview?.cover ?? artistFallback"
+            :alt="artistName"
+            data-cover-hero
+            class="shrink-0 rounded-full transition-[width,height] duration-300"
+            :class="collapsed ? 'size-20' : 'size-40 lt-compact:size-28'"
+          />
+          <!-- 信息 -->
+          <div class="flex-1 flex flex-col min-w-0 py-1 lt-compact:py-0">
             <div
-              class="grid transition-[grid-template-rows,opacity] duration-300"
-              :class="collapsed ? 'grid-rows-[0fr] opacity-0' : 'grid-rows-[1fr] opacity-100'"
+              class="flex flex-col transition-[gap] duration-300"
+              :class="collapsed ? 'gap-0.5' : 'gap-2'"
             >
-              <div
-                class="overflow-hidden flex items-center gap-3 text-sm leading-none text-on-surface-variant/50"
+              <h1
+                class="font-bold text-on-surface truncate lh-normal transition-[font-size,line-height] duration-300"
+                :class="collapsed ? 'text-xl' : 'text-3xl lt-compact:text-xl'"
               >
-                <span class="flex items-center gap-1">
-                  <IconLucideListMusic class="shrink-0" />
-                  {{
-                    t("common.totalSongs", {
-                      count: artist?.trackCount ?? preview?.trackCount ?? 0,
-                    })
-                  }}
-                </span>
-                <span v-if="artist?.albumCount" class="flex items-center gap-1">
-                  <IconLucideDisc3 class="shrink-0" />
-                  {{ t("common.totalAlbums", { count: artist.albumCount }) }}
-                </span>
-                <span v-if="totalDuration" class="flex items-center gap-1">
-                  <IconLucideHourglass class="shrink-0" />
-                  {{ t("collection.totalDuration", { time: totalDuration }) }}
-                </span>
+                {{ artistName }}
+              </h1>
+              <div
+                class="grid transition-[grid-template-rows,opacity] duration-300"
+                :class="collapsed ? 'grid-rows-[0fr] opacity-0' : 'grid-rows-[1fr] opacity-100'"
+              >
+                <div
+                  class="overflow-hidden flex flex-wrap items-center gap-x-3 gap-y-1 text-sm leading-tight text-on-surface-variant/50"
+                >
+                  <span class="flex items-center gap-1 whitespace-nowrap">
+                    <IconLucideListMusic class="shrink-0" />
+                    {{
+                      t("common.totalSongs", {
+                        count: artist?.trackCount ?? preview?.trackCount ?? 0,
+                      })
+                    }}
+                  </span>
+                  <span v-if="artist?.albumCount" class="flex items-center gap-1 whitespace-nowrap">
+                    <IconLucideDisc3 class="shrink-0" />
+                    {{ t("common.totalAlbums", { count: artist.albumCount }) }}
+                  </span>
+                  <span v-if="totalDuration" class="flex items-center gap-1 whitespace-nowrap">
+                    <IconLucideHourglass class="shrink-0" />
+                    {{ t("collection.totalDuration", { time: totalDuration }) }}
+                  </span>
+                </div>
               </div>
             </div>
           </div>
-          <!-- 操作栏 -->
-          <div
-            class="mt-auto flex items-center justify-between gap-4 lt-compact:flex-wrap lt-compact:gap-2"
-          >
-            <div class="flex items-center gap-3 lt-compact:gap-2">
-              <SButton
-                type="primary"
-                variant="secondary"
-                round
-                :disabled="!artist?.tracks.length || activeTab !== 'songs'"
-                @click="handlePlayAll"
-              >
-                <template #icon>
-                  <IconLucidePlay />
-                </template>
-                <span class="lt-compact:sr-only">{{ t("common.playAll") }}</span>
-              </SButton>
-              <SButton
-                v-if="canSubscribeArtist"
-                variant="secondary"
-                round
-                :disabled="artistSubBusy"
-                @click="handleToggleSubscribe"
-              >
-                <template #icon>
-                  <IconMaterialSymbolsFavoriteRounded v-if="isArtistSubscribed" />
-                  <IconMaterialSymbolsFavoriteOutlineRounded v-else />
-                </template>
-                {{ t(isArtistSubscribed ? "collection.unsubscribe" : "collection.subscribe") }}
-              </SButton>
-              <SDropdownMenu
-                :items="moreMenuItems"
-                :disabled="!artist || activeTab !== 'songs'"
-                align="start"
-                @select="handleMoreMenu"
-              >
-                <template #trigger>
-                  <SButton variant="secondary" circle :disabled="!artist || activeTab !== 'songs'">
-                    <template #icon>
-                      <IconLucideEllipsis />
-                    </template>
-                  </SButton>
-                </template>
-              </SDropdownMenu>
-            </div>
-            <SInput
-              v-model="searchQuery"
-              :placeholder="t('common.search')"
-              :disabled="activeTab !== 'songs'"
-              clearable
+        </div>
+        <!-- 操作栏：窄屏落在封面图下方单独一行 -->
+        <div class="flex items-center justify-between gap-4 lt-compact:gap-2">
+          <div class="flex items-center gap-3 lt-compact:gap-2">
+            <SButton
+              type="primary"
+              variant="secondary"
               round
-              class="w-40 focus-within:w-56 lt-compact:w-32 lt-compact:focus-within:w-40"
-              data-search-input
+              :disabled="!artist?.tracks.length || activeTab !== 'songs'"
+              @click="handlePlayAll"
             >
-              <template #prefix>
-                <IconLucideSearch class="size-4 text-on-surface-variant/40 shrink-0" />
+              <template #icon>
+                <IconLucidePlay />
               </template>
-            </SInput>
+              <span class="lt-compact:sr-only">{{ t("common.playAll") }}</span>
+            </SButton>
+            <SButton
+              v-if="canSubscribeArtist"
+              variant="secondary"
+              round
+              :disabled="artistSubBusy"
+              @click="handleToggleSubscribe"
+            >
+              <template #icon>
+                <IconMaterialSymbolsFavoriteRounded v-if="isArtistSubscribed" />
+                <IconMaterialSymbolsFavoriteOutlineRounded v-else />
+              </template>
+              <span class="lt-compact:sr-only">
+                {{ t(isArtistSubscribed ? "collection.unsubscribe" : "collection.subscribe") }}
+              </span>
+            </SButton>
+            <SButton
+              data-batch-toggle
+              variant="secondary"
+              circle
+              :type="batchActive ? 'primary' : 'default'"
+              :aria-pressed="batchActive"
+              :disabled="!artist?.tracks.length || activeTab !== 'songs'"
+              :title="batchActive ? t('songList.batch.exitSelection') : t('songList.batch.manage')"
+              :aria-label="
+                batchActive ? t('songList.batch.exitSelection') : t('songList.batch.manage')
+              "
+              @click="toggleBatch"
+            >
+              <template #icon>
+                <IconLucideListChecks />
+              </template>
+            </SButton>
           </div>
+          <SInput
+            v-model="searchQuery"
+            :placeholder="t('common.search')"
+            :disabled="activeTab !== 'songs'"
+            clearable
+            round
+            class="w-40 focus-within:w-56 lt-compact:w-32 lt-compact:focus-within:w-40"
+            data-search-input
+          >
+            <template #prefix>
+              <IconLucideSearch class="size-4 text-on-surface-variant/40 shrink-0" />
+            </template>
+          </SInput>
         </div>
       </div>
       <!-- Tab 切换 -->

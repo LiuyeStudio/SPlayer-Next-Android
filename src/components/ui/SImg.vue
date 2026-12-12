@@ -39,12 +39,14 @@ watch(
 <template>
   <div class="relative isolate overflow-hidden">
     <!-- 占位图：封面加载完后淡出移除 -->
+    <!-- inset-0 不能省：绝对定位留空 inset 时浏览器用静态位置定位，祖先若有 text-align:center
+         （如播放栏的 button）会把它按零宽行内盒居中，导致占位图整体偏移半个边长 -->
     <Transition name="fade">
       <img
         v-if="!isLoaded"
         :src="fallback"
         :alt="alt"
-        class="absolute w-full h-full object-cover z-0"
+        class="absolute inset-0 w-full h-full object-cover z-0"
       />
     </Transition>
     <!-- 封面：Transition 控制外层 div 的交叉淡入淡出，img 的 opacity 由 @load 单独控制 -->

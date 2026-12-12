@@ -35,19 +35,28 @@ const wait = (ms: number, signal: AbortSignal): Promise<void> =>
  * 开始麦克风采集
  * @param onLevel - 音量回调（RMS，约 1 Hz）
  * @param signal - 取消信号
+ * @param deviceId - 指定的输入设备 id，缺省时用系统默认输入
  */
 export const captureMicrophone = async (
   onLevel?: (level: number) => void,
   signal?: AbortSignal,
+  deviceId?: string,
 ): Promise<MicrophoneCaptureHandle> => {
   const stream = await navigator.mediaDevices.getUserMedia({
-    audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+    audio: {
+      echoCancellation: false,
+      noiseSuppression: false,
+      autoGainControl: false,
+      deviceId: deviceId ? { exact: deviceId } : undefined,
+    },
   });
   if (signal?.aborted) {
     stream.getTracks().forEach((track) => track.stop());
     signal.throwIfAborted();
   }
   const ctx = new AudioContext();
+  // 权限弹框会消耗掉用户手势，Android WebView 下 AudioContext 可能停在 suspended，需显式恢复
+  await ctx.resume();
   const blob = new Blob([MICROPHONE_WORKLET_SOURCE], { type: "application/javascript" });
   const workletUrl = URL.createObjectURL(blob);
   try {

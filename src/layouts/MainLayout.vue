@@ -5,6 +5,7 @@ import { useSettingsStore } from "@/stores/settings";
 import { useOrpheusProtocol } from "@/composables/useOrpheusProtocol";
 import { useExternalFileHandler } from "@/composables/useExternalFileHandler";
 import { useResponsiveLayout } from "@/composables/useResponsiveLayout";
+import { useToastAnchor } from "@/composables/useToastAnchor";
 import { coverTransitionActive, installCoverTransitions } from "@/services/coverTransition";
 import {
   fullPlayerReady,
@@ -175,6 +176,10 @@ const playerBarInnerClass = computed(() => {
       return `${base} h-20 bg-surface-panel border-t border-t-solid border-t-primary/10`;
   }
 });
+
+/** 播放条顶边交给全局提示，提示始终落在播放条与底部导航之上 */
+const barAnchorRef = shallowRef<HTMLElement | null>(null);
+useToastAnchor(barAnchorRef, "bar");
 </script>
 
 <template>
@@ -226,6 +231,7 @@ const playerBarInnerClass = computed(() => {
     width="min(288px, 84vw)"
     safe-area
     title="SPlayer"
+    :closable="false"
   >
     <SideBar hide-logo />
   </SDrawer>
@@ -237,7 +243,7 @@ const playerBarInnerClass = computed(() => {
     enter-from-class="translate-y-full"
     leave-to-class="translate-y-full"
   >
-    <div v-if="showPlayerBar" :class="playerBarWrapperClass">
+    <div v-if="showPlayerBar" ref="barAnchorRef" :class="playerBarWrapperClass">
       <footer :class="playerBarInnerClass">
         <PlayerBar />
       </footer>

@@ -1,8 +1,8 @@
 /**
  * 听歌识曲的可用音源枚举
  *
- * 选项来自真实设备而不是写死的固定项：桌面列出桌面音频加麦克风，
- * Android 只有一路输入，麦克风与桌面音频不同时出现
+ * 选项来自真实设备而不是写死的固定项：桌面音频与麦克风同时列出，
+ * 由用户决定从哪一路采集
  */
 
 import i18n from "@/i18n";
@@ -195,8 +195,8 @@ const androidMajorVersion = (): number => {
 /**
  * 列出当前平台可用的识别音源
  *
- * Android 上一台设备只需要一种输入：Android 10 起可直接采集桌面音频，就不再并列麦克风，
- * 低于该版本没有回采能力，只留第一条麦克风；桌面保持桌面音频加麦克风列表
+ * 桌面音频与麦克风并列可选：安卓 10 起能回采系统声音，低于该版本没有回采能力，
+ * 只保留麦克风
  * @returns 当前环境实际可选的音源
  */
 export const listRecognitionSources = async (): Promise<RecognitionSource[]> => {
@@ -221,8 +221,13 @@ export const listRecognitionSources = async (): Promise<RecognitionSource[]> => 
     label: i18n.global.t("recognition.source.systemAudio"),
   };
   if (platform !== "android") return [system, ...microphones];
-  if (androidMajorVersion() >= 10) return [system];
-  return microphones.slice(0, 1);
+  // 安卓 WebView 在未授权时可能枚举不到输入端点，此时仍要给出默认麦克风这一项，
+  // 否则桌面上只挂着一个音源，弹窗里就看不到任何可选项
+  const microphonesOrFallback = microphones.length
+    ? microphones
+    : [{ id: "mic:default", kind: "microphone" as const, label: names.builtin }];
+  if (androidMajorVersion() >= 10) return [system, ...microphonesOrFallback];
+  return microphonesOrFallback;
 };
 
 /**

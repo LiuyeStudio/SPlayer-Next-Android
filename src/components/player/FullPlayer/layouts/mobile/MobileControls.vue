@@ -102,7 +102,7 @@ const onQualitySelect = (quality: QualityLevel | ""): void => {
 
 /** 进度条上沿交给全局提示，播放页的提示落在进度条上方而不是盖住控制按钮 */
 const progressAnchorRef = shallowRef<HTMLElement | null>(null);
-useToastAnchor(progressAnchorRef, "progress");
+useToastAnchor(progressAnchorRef);
 </script>
 
 <template>

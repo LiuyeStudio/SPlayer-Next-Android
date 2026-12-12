@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { mount } from "@vue/test-utils";
 import { defineComponent, h, ref } from "vue";
-import { setToastAnchor, useToastAnchor, useToastAnchors } from "./useToastAnchor";
+import { setToastAnchor, useToastAnchor, useToastAnchorOffset } from "./useToastAnchor";
 
-const anchors = useToastAnchors();
+const anchor = useToastAnchorOffset();
 
 /** 视口高度直接取运行环境的默认值，避免在用例里写死 768 */
 const VIEWPORT_HEIGHT = window.innerHeight;
@@ -31,15 +31,14 @@ const stubRect = (el: Element, top: number, height = 40, width = 300): void => {
 
 /**
  * 挂载一个只带锚点的最小组件
- * @param kind - 锚点种类
  * @returns 挂载结果
  */
-const mountAnchor = (kind: "bar" | "progress") =>
+const mountAnchor = () =>
   mount(
     defineComponent({
       setup() {
         const target = ref<HTMLElement | null>(null);
-        useToastAnchor(target, kind);
+        useToastAnchor(target);
         return { target };
       },
       render() {
@@ -50,46 +49,36 @@ const mountAnchor = (kind: "bar" | "progress") =>
 
 describe("提示锚点测量", () => {
   beforeEach(() => {
-    setToastAnchor("bar", 0);
-    setToastAnchor("progress", null);
+    setToastAnchor(0);
   });
 
   it("按元素上沿算出提示要让出的高度", () => {
-    const wrapper = mountAnchor("progress");
+    const wrapper = mountAnchor();
     stubRect(wrapper.element, VIEWPORT_HEIGHT - 120);
     window.dispatchEvent(new Event("resize"));
-    expect(anchors.progress).toBe(120);
+    expect(anchor.value).toBe(120);
     wrapper.unmount();
   });
 
   it("元素滑出视口或隐藏时保留上一次测量值", () => {
-    const wrapper = mountAnchor("progress");
+    const wrapper = mountAnchor();
     stubRect(wrapper.element, VIEWPORT_HEIGHT - 120);
     window.dispatchEvent(new Event("resize"));
     stubRect(wrapper.element, VIEWPORT_HEIGHT + 200);
     window.dispatchEvent(new Event("resize"));
-    expect(anchors.progress).toBe(120);
+    expect(anchor.value).toBe(120);
     stubRect(wrapper.element, VIEWPORT_HEIGHT - 120, 0, 0);
     window.dispatchEvent(new Event("resize"));
-    expect(anchors.progress).toBe(120);
+    expect(anchor.value).toBe(120);
     wrapper.unmount();
   });
 
-  it("播放条卸载后不再占用高度", () => {
-    const wrapper = mountAnchor("bar");
-    stubRect(wrapper.element, VIEWPORT_HEIGHT - 64);
+  it("进度条卸载后保留最后一次测量值，提示不回落", () => {
+    const wrapper = mountAnchor();
+    stubRect(wrapper.element, VIEWPORT_HEIGHT - 140);
     window.dispatchEvent(new Event("resize"));
-    expect(anchors.bar).toBe(64);
+    expect(anchor.value).toBe(140);
     wrapper.unmount();
-    expect(anchors.bar).toBe(0);
-  });
-
-  it("进度条卸载后清空锚点", () => {
-    const wrapper = mountAnchor("progress");
-    stubRect(wrapper.element, VIEWPORT_HEIGHT - 120);
-    window.dispatchEvent(new Event("resize"));
-    expect(anchors.progress).toBe(120);
-    wrapper.unmount();
-    expect(anchors.progress).toBeNull();
+    expect(anchor.value).toBe(140);
   });
 });

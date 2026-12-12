@@ -66,7 +66,7 @@ const showComments = (): void => {
 
 /** 底栏上沿交给全局提示，桌面播放页的提示与移动端一样落在进度条上方 */
 const barAnchorRef = shallowRef<HTMLElement | null>(null);
-useToastAnchor(barAnchorRef, "progress");
+useToastAnchor(barAnchorRef);
 </script>
 
 <template>

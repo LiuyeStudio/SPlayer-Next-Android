@@ -1,7 +1,6 @@
 <script setup lang="ts">
-import { useStatusStore } from "@/stores/status";
 import { resolveToastBottom } from "@/utils/toastPlacement";
-import { useToastAnchors } from "@/composables/useToastAnchor";
+import { useToastAnchorOffset } from "@/composables/useToastAnchor";
 import { useToast, setMaxToasts, type ToastItem, type ToastType } from "@/composables/useToast";
 
 const props = withDefaults(defineProps<{ max?: number }>(), { max: 5 });
@@ -10,47 +9,15 @@ setMaxToasts(props.max);
 
 const { toasts, remove } = useToast();
 
-const status = useStatusStore();
-const anchors = useToastAnchors();
+const anchor = useToastAnchorOffset();
 
 /**
- * 全部提示共用同一处定位：列表页让开底部播放条，全屏播放页让开进度条
+ * 全部提示共用播放页进度条那一档位置，列表页也不例外，
+ * 这样收起或展开全屏时提示始终停在原处
  */
-const bottom = computed(() =>
-  resolveToastBottom({
-    bar: anchors.bar,
-    progress: status.isPlayerExpanded ? anchors.progress : null,
-  }),
-);
+const bottom = computed(() => resolveToastBottom(anchor.value));
 
-/**
- * 展开/收起全屏播放页时底边会从播放条高度跳到进度条高度，
- * 这段过渡会让提示条跟着全屏面板一起滑动，所以在切换瞬间临时关掉
- */
-const suppressBottomTransition = ref(false);
-let releaseFrame = 0;
-
-watch(
-  () => status.isPlayerExpanded,
-  () => {
-    suppressBottomTransition.value = true;
-    cancelAnimationFrame(releaseFrame);
-    // 隔两帧再放开，确保新位置已经按无过渡写入
-    releaseFrame = requestAnimationFrame(() => {
-      releaseFrame = requestAnimationFrame(() => {
-        suppressBottomTransition.value = false;
-      });
-    });
-  },
-);
-
-onBeforeUnmount(() => cancelAnimationFrame(releaseFrame));
-
-/** 位置瞬变时用内联 transition 覆盖类上的 bottom 过渡，避免工具类互相抢占 */
-const containerStyle = computed(() => ({
-  bottom: `${bottom.value}px`,
-  transition: suppressBottomTransition.value ? "none" : undefined,
-}));
+const containerStyle = computed(() => ({ bottom: `${bottom.value}px` }));
 
 /**
  * 执行 toast 上的操作并关闭提示，避免用户重复点击

@@ -124,18 +124,23 @@ describe("平台音源清单", () => {
    * 在指定平台与 UA 下重新加载音源模块，platform 是模块级常量只能这样切换
    * @param platformName - 平台标识
    * @param userAgent - 浏览器 UA
+   * @param devices - enumerateDevices 返回的音频输入，缺省为一条通用名麦克风
    * @returns 重新求值后的音源模块
    */
-  const loadSources = async (platformName: string, userAgent: string) => {
+  const loadSources = async (
+    platformName: string,
+    userAgent: string,
+    devices: { deviceId: string; groupId: string; label: string }[] = [
+      { deviceId: "mic-1", groupId: "group-a", label: "麦克风" },
+    ],
+  ) => {
     vi.resetModules();
     vi.doMock("@/i18n", () => ({ default: { global: { t: (key: string) => key } } }));
     vi.doMock("@/platform/capabilities", () => ({ platform: platformName }));
     vi.stubGlobal("navigator", {
       userAgent,
       mediaDevices: {
-        enumerateDevices: async () => [
-          { kind: "audioinput", deviceId: "mic-1", groupId: "group-a", label: "麦克风" },
-        ],
+        enumerateDevices: async () => devices.map((device) => ({ kind: "audioinput", ...device })),
       },
     });
     return await import("./sources");
@@ -147,18 +152,25 @@ describe("平台音源清单", () => {
     vi.doUnmock("@/platform/capabilities");
   });
 
-  it("Android 10 起只剩桌面音频一项", async () => {
+  it("Android 10 起桌面音频与麦克风并列", async () => {
     const { listRecognitionSources, defaultRecognitionSource } = await loadSources(
       "android",
       androidUA(13),
     );
     const list = await listRecognitionSources();
-    expect(list.map((item) => item.kind)).toEqual(["system"]);
+    expect(list.map((item) => item.kind)).toEqual(["system", "microphone"]);
     expect(list[0].label).toBe("recognition.source.systemAudio");
     expect(defaultRecognitionSource().kind).toBe("system");
   });
 
-  it("Android 10 以下只剩麦克风一项", async () => {
+  it("安卓枚举不到输入端点时仍给出默认麦克风", async () => {
+    const { listRecognitionSources } = await loadSources("android", androidUA(13), []);
+    const list = await listRecognitionSources();
+    expect(list.map((item) => item.kind)).toEqual(["system", "microphone"]);
+    expect(list[1].label).toBe("recognition.source.builtinMic");
+  });
+
+  it("Android 10 以下只剩麦克风", async () => {
     const { listRecognitionSources, defaultRecognitionSource } = await loadSources(
       "android",
       androidUA(9),

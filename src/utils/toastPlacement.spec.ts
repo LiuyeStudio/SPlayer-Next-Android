@@ -2,19 +2,15 @@ import { describe, expect, it } from "vitest";
 import { resolveToastBottom } from "./toastPlacement";
 
 describe("提示底部定位", () => {
-  it("列表页让开播放条", () => {
-    expect(resolveToastBottom({ bar: 64, progress: null })).toBe(76);
+  it("落在进度条上方", () => {
+    expect(resolveToastBottom(120)).toBe(130);
   });
 
-  it("全屏播放页落在进度条上方", () => {
-    expect(resolveToastBottom({ bar: 64, progress: 120 })).toBe(130);
+  it("没有进度条锚点时落在固定的兜底档", () => {
+    expect(resolveToastBottom(null)).toBe(90);
   });
 
-  it("没有播放条时贴近底部", () => {
-    expect(resolveToastBottom({ bar: 0, progress: null })).toBe(12);
-  });
-
-  it("锚点异常为负时仍落到最低间距", () => {
-    expect(resolveToastBottom({ bar: -20, progress: null })).toBe(12);
+  it("锚点为 0 时仍保留与进度条的间距", () => {
+    expect(resolveToastBottom(0)).toBe(10);
   });
 });

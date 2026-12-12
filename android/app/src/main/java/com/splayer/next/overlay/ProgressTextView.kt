@@ -12,13 +12,15 @@ import android.text.Layout
 import android.util.Log
 import android.view.animation.DecelerateInterpolator
 import android.widget.TextView
+import kotlin.math.abs
+import kotlin.math.max
 
 /**
  * 按像素推进的高亮文本
  *
  * 用「未播放色画一遍整段 + 裁剪到已播放区域再用已播放色画一遍」代替沿用整字的
  * `ForegroundColorSpan` 切换，高亮边缘可以停在两个字之间任意像素上，逐字歌词因此是连续推进
- * 而不是一个字一个字地跳。排版完全交给 `TextView`，窗口测量与换行行为保持不变
+ * 而不是一个字一个字地跳。排版交给 `TextView`；横排装不下时整段按跑马灯平移，其余情况按进度滚动
  * @param context - 上下文
  */
 internal class ProgressTextView(context: Context) : TextView(context) {
@@ -29,11 +31,23 @@ internal class ProgressTextView(context: Context) : TextView(context) {
         /** 滚动位移动画时长，跨多拍缓动完成，短了会追不上换行、长了像硬跳 */
         private const val SCROLL_ANIM_MS = 280L
 
-    /** 滚动距离小于该像素值时直接贴合目标，避免连续小幅推进打断动画 */
-    private const val SCROLL_SNAP_PX = 16f
+        /** 滚动距离小于该像素值时直接贴合目标，避免连续小幅推进打断动画 */
+        private const val SCROLL_SNAP_PX = 16f
 
         /** 截断处的省略号，只在被钳制且不滚动的横排里出现 */
         private const val ELLIPSIS = "…"
+
+        /** 跑马灯速度，单位 dp/s：慢到看得清，又不至于一句唱完还没走到行尾 */
+        private const val MARQUEE_SPEED_DP_PER_SEC = 56f
+
+        /** 跑马灯停在行首的时长，留出看清开头的时间 */
+        private const val MARQUEE_START_HOLD_MS = 700L
+
+        /** 跑马灯停在行尾的时长，末尾几个字要能完整看住 */
+        private const val MARQUEE_END_HOLD_MS = 700L
+
+        /** 偏移变化不到该像素值就不重绘，行首行尾的停顿期间不空转 */
+        private const val MARQUEE_REDRAW_PX = 0.5f
     }
 
     /** 已播放区域的颜色 */
@@ -96,6 +110,17 @@ internal class ProgressTextView(context: Context) : TextView(context) {
     val scrollAmount: Float
         get() = scrollOffset
 
+    /** 是否走横向跑马灯，横排单行时打开，文本放得下就完全不动 */
+    var marqueeEnabled: Boolean = false
+
+    /** 当前行已经唱过的时长，跑马灯的相位只由它推算，丢帧或暂停后恢复都不会跑偏 */
+    var marqueeElapsed: Long = 0L
+        private set
+
+    /** 最近一次绘制用的滚动偏移，跑马灯与进度滚动共用，供几何日志读取 */
+    var drawnOffset: Float = 0f
+        private set
+
     /** 当前进度，供切句过渡把旧主行的画面复制到叠层 */
     val playedRatio: Float
         get() = ratio
@@ -128,11 +153,13 @@ internal class ProgressTextView(context: Context) : TextView(context) {
         })
     }
 
-    /** 换行或尺寸变化后把滚动归零，新的一句从行首开始显示 */
+    /** 换行或尺寸变化后把滚动与跑马灯一起归零，新的一句从行首开始显示 */
     fun resetScroll() {
         scrollAnimator.cancel()
         scrollOffset = 0f
         scrollTarget = 0f
+        marqueeElapsed = 0L
+        drawnOffset = 0f
         invalidate()
     }
 
@@ -164,6 +191,63 @@ internal class ProgressTextView(context: Context) : TextView(context) {
         scrollAnimator.setFloatValues(scrollOffset, scrollTarget)
         scrollAnimator.start()
         Log.d("LyricOverlay", "autoscroll from=$from to=${scrollTarget.toInt()} trigger=threshold")
+    }
+
+    /**
+     * 推进跑马灯
+     *
+     * 偏移只由行内已播放的时长推算，暂停、丢帧、拖动进度条之后都不会停在错误的位置；
+     * 预测出来的偏移没跨过半个像素就不重绘，行首与行尾的停顿期间一帧都不会多画
+     * @param elapsed - 当前行已播放的时长，毫秒
+     */
+    fun setMarqueeElapsed(elapsed: Long) {
+        if (!marqueeEnabled || elapsed == marqueeElapsed) return
+        marqueeElapsed = elapsed
+        val layout = layout ?: return
+        val distance = marqueeDistanceOf(layout)
+        if (distance <= 0f) return
+        if (abs(marqueeOffsetAt(elapsed, distance) - drawnOffset) < MARQUEE_REDRAW_PX) return
+        postInvalidateOnAnimation()
+    }
+
+    /**
+     * 跑马灯需要滚多远
+     *
+     * 视口装不下才滚；距离取超宽部分并向上对齐到整字边界，停在行尾时左侧正好从一个整字开始、
+     * 右侧留一点空白，两端都不会切出半个字
+     * @param layout - 当前排版
+     * @returns 滚动距离，px，文本放得下时为 0
+     */
+    private fun marqueeDistanceOf(layout: Layout): Float {
+        val usable = (width - compoundPaddingLeft - compoundPaddingRight).toFloat()
+        if (usable <= 0f) return 0f
+        val overflow = layout.getLineWidth(0) - usable
+        if (overflow <= 0f) return 0f
+        return snapToGlyph(overflow, layout)
+    }
+
+    /**
+     * 跑马灯的偏移
+     *
+     * 行首停顿 → 滚到行尾 → 行尾停顿 → 滚回行首，一环接一环；单程时长由距离与速度决定，
+     * 于是同一句歌词的偏移只跟已经唱过的时长有关，回算不累积误差
+     * @param elapsed - 当前行已播放的时长，毫秒
+     * @param distance - 需要滚动的距离，px
+     * @returns 横向偏移，px
+     */
+    private fun marqueeOffsetAt(elapsed: Long, distance: Float): Float {
+        if (elapsed <= 0L || distance <= 0f) return 0f
+        val speedPx = MARQUEE_SPEED_DP_PER_SEC * resources.displayMetrics.density
+        val legMs = max(1L, (distance / speedPx * 1000f).toLong())
+        val backwardStart = MARQUEE_START_HOLD_MS + legMs + MARQUEE_END_HOLD_MS
+        val period = backwardStart + legMs
+        val t = elapsed % period
+        return when {
+            t < MARQUEE_START_HOLD_MS -> 0f
+            t < MARQUEE_START_HOLD_MS + legMs -> distance * ((t - MARQUEE_START_HOLD_MS).toFloat() / legMs)
+            t < backwardStart -> distance
+            else -> distance * (1f - (t - backwardStart).toFloat() / legMs)
+        }
     }
 
     /**
@@ -274,17 +358,34 @@ internal class ProgressTextView(context: Context) : TextView(context) {
         val paint = paint
         val previousColor = paint.color
         // 和 TextView 自身一样把排版坐标平移到内容区左上角，padding 与 gravity 的偏移才不会让裁剪错位；
-        // 开了滚动后整段排版再按偏移平移，超出视口的部分由视图边界裁掉；
-        // 平移量只取整字边界，视口首字不会露半个
-        val offset = if (scrollEnabled) snapToGlyph(scrollOffset, layout) else 0f
-        val cut = truncateCut(layout, offset)
+        // 横排装不下时走跑马灯、竖排超长时走进度滚动，两者互斥，共用同一份平移量；
+        // 平移量只在停顿时取整字边界，滚动途中按像素平移，否则动画会被量化成一格一格
+        val distance = if (marqueeEnabled) marqueeDistanceOf(layout) else 0f
+        val marquee = marqueeOffsetAt(marqueeElapsed, distance)
+        val settled = marquee <= 0f || marquee >= distance
+        val offset = if (distance > 0f) {
+            if (settled) snapToGlyph(marquee, layout) else marquee
+        } else if (scrollEnabled) {
+            snapToGlyph(scrollOffset, layout)
+        } else {
+            0f
+        }
+        drawnOffset = offset
+        val moving = distance > 0f && !settled
+        val cut = if (moving) null else truncateCut(layout, offset)
         canvas.save()
         canvas.translate(
             compoundPaddingLeft.toFloat() - if (vertical) 0f else offset,
             extendedPaddingTop.toFloat() - if (vertical) offset else 0f,
         )
-        // 内容被视口切掉时按字形边界裁剪，半个字不留在边界上
-        if (cut != null) canvas.clipPath(truncateClip(layout, cut))
+        if (moving) {
+            // 滚动途中两端允许半个字滚出视口，按视口矩形裁切；停顿时才按字形边界收边
+            val usable = (width - compoundPaddingLeft - compoundPaddingRight).toFloat()
+            canvas.clipRect(offset, 0f, offset + usable, layout.height.toFloat())
+        } else if (cut != null) {
+            // 内容被视口切掉时按字形边界裁剪，半个字不留在边界上
+            canvas.clipPath(truncateClip(layout, cut))
+        }
         paint.color = unplayedColor
         layout.draw(canvas)
         if (target > 0) {
@@ -311,8 +412,8 @@ internal class ProgressTextView(context: Context) : TextView(context) {
      * 按字形边界求截断位置
      *
      * 内容超出视口时（宽度钳制未滚动、滚动到中段、竖排高度钳制）逐字累加
-     * `measureText`/行高，停在最后一个完整字上，半个字不留在边界外侧；横排非滚动时
-     * 再在截断处补一个省略号，滚动状态下不发省略号（整行平移，位置每帧都在变）
+     * `measureText`/行高，停在最后一个完整字上，半个字不留在边界外侧；横排非滚动且不走跑马灯时
+     * 再在截断处补一个省略号，滚动与跑马灯状态下不发省略号（整行平移，位置每帧都在变）
      * @param layout - 当前排版
      * @param offset - 本次绘制使用的滚动偏移，已对齐到整字边界
      * @returns 截断界限与是否需要省略号，未越界返回 null
@@ -321,7 +422,7 @@ internal class ProgressTextView(context: Context) : TextView(context) {
         if (vertical) {
             val usable = (height - compoundPaddingTop - compoundPaddingBottom).toFloat()
             if (usable <= 0f) return null
-            val limit = if (scrollEnabled) offset + usable else usable
+            val limit = offset + usable
             var acc = 0f
             var kept = 0
             for (line in 0 until layout.lineCount) {
@@ -337,7 +438,7 @@ internal class ProgressTextView(context: Context) : TextView(context) {
         }
         val usable = (width - compoundPaddingLeft - compoundPaddingRight).toFloat()
         if (usable <= 0f) return null
-        val limit = if (scrollEnabled) offset + usable else usable
+        val limit = offset + usable
         val last = layout.lineCount - 1
         if (last < 0) return null
         val start = layout.getLineStart(last)
@@ -345,8 +446,8 @@ internal class ProgressTextView(context: Context) : TextView(context) {
         if (end - start <= 0) return null
         // 整行放得下就不要裁，否则给省略号预留的宽度会把最后一个字挤掉
         if (paint.measureText(layout.text, start, end) <= limit) return null
-        // 滚动或叠层淡出时不发省略号，截断处直接收边；其余情况给它留出位置
-        val ellipsis = !scrollEnabled && !hideEllipsis
+        // 滚动、跑马灯或叠层淡出时不发省略号，截断处直接收边；其余情况给它留出位置
+        val ellipsis = !scrollEnabled && !hideEllipsis && !marqueeEnabled
         val ellipsisWidth = if (ellipsis) paint.measureText(ELLIPSIS) else 0f
         val text = layout.text
         var acc = 0f

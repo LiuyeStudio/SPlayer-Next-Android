@@ -1612,7 +1612,7 @@
       "close": "Close",
       "permissionRequired": "Allow \"Display over other apps\" first",
       "orientation": "Switch vertical / horizontal",
-      "locked": "Double-tap to unlock",
+      "locked": "Long-press the lock icon to unlock",
       "windowRejected": "The system refused to show the overlay. Allow \"Display over other apps\" for this app"
     },
     "desktopLyricOrientation": {

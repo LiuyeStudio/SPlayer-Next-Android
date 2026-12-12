@@ -273,5 +273,9 @@ class SplayerLyricOverlayPlugin : Plugin() {
             onOrientationToggled = { vertical ->
                 notifyListeners("orientationChanged", JSObject().put("vertical", vertical))
             },
-        ).also { overlay = it }
+        ).also { view ->
+            // 渲染层的重锚在后台会被限流，浮窗直接从这里取播放服务的真实位置
+            view.playbackSource = { SplayerPlayerBridge.service?.playbackSample() }
+            overlay = view
+        }
 }

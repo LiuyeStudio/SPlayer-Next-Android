@@ -14,6 +14,7 @@ import android.util.Log
 import android.util.TypedValue
 import android.view.Choreographer
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
@@ -112,6 +113,10 @@ data class OverlayPerfStats(
  *
  * 用 `TYPE_APPLICATION_OVERLAY` 把一小块文字贴在屏幕最上层，窗口尺寸是歌词外框加一圈命中余量，
  * 因此除浮窗区域外不会拦截其它应用的点击
+ *
+ * 锁定语义与桌面版一致：锁定即「位置固定 + 触摸穿透」，主窗口整体加上 `FLAG_NOT_TOUCHABLE`，
+ * 所有触摸落到下层应用。不可触摸的窗口无法自己接收长按，解锁因此由一个独立的小把手窗口
+ * 承担，把手贴在歌词块边缘，长按才解除锁定
  */
 class LyricOverlayView(
     private val appContext: Context,
@@ -191,6 +196,15 @@ class LyricOverlayView(
         /** 重锚点落后插值结果超过该值才当作真的 seek，否则保持旧锚继续外插 */
         private const val ANCHOR_SEEK_TOLERANCE_MS = 800L
 
+        /**
+         * 锚点失效时长：渲染层 5Hz 重锚在后台会稀疏到分钟级甚至完全停摆，
+         * 超过该时长就不再相信本地外插，改读播放服务的真实位置
+         */
+        private const val ANCHOR_STALE_MS = 1200L
+
+        /** 锚点失效后的自校准间隔，读一次播放位置远比一帧绘制便宜 */
+        private const val CLOCK_SYNC_MS = 500L
+
         /** 行内比例到这个值就视为整行点亮，避免最后一两个字卡在未播放色 */
         private const val FULL_HIGHLIGHT_RATIO = 0.99f
 
@@ -218,6 +232,9 @@ class LyricOverlayView(
         /** 暂停时整体压暗的比例，用于提示当前不是播放状态 */
         private const val PAUSE_DIM = 0.72f
 
+        /** 偏移推进超过该像素值才打一行日志，跑马灯逐帧平移时不会刷屏 */
+        private const val SCROLL_LOG_STEP_PX = 8f
+
         /** 无歌曲时显示的占位文案 */
         private const val DEFAULT_TITLE = "SPlayer Next"
 
@@ -244,6 +261,21 @@ class LyricOverlayView(
 
         /** 胶囊提示文字颜色，不用纯白以免在深色底上发灰 */
         private const val PILL_TEXT_COLOR = 0xFFF5F5F5.toInt()
+
+        /** 解锁把手直径，单位 dp，小到不挡歌词又要按得住 */
+        private const val UNLOCK_HANDLE_DP = 32
+
+        /** 解锁把手与歌词块边缘的间距，单位 dp */
+        private const val UNLOCK_HANDLE_GAP_DP = 4f
+
+        /** 解锁把手的底色，与胶囊提示同一档半透明黑 */
+        private const val UNLOCK_HANDLE_COLOR = 0xCC202020.toInt()
+
+        /** 判断长按的时长，与系统 ViewConfiguration 的长按阈值一致 */
+        private const val UNLOCK_LONG_PRESS_MS = 500L
+
+        /** 把手按下时的缩放，和普通按钮的按下反馈同一档 */
+        private const val HANDLE_PRESS_SCALE = 0.86f
     }
 
     private val windowManager = appContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
@@ -262,6 +294,9 @@ class LyricOverlayView(
     private val ivLock = ImageView(appContext)
     private val ivClose = ImageView(appContext)
     private val ivOrientation = ImageView(appContext)
+
+    /** 解锁把手：锁定期间单独成窗贴在歌词块边缘，长按解除锁定 */
+    private val unlockHandle = ImageView(appContext)
 
     /** 锁定胶囊提示，复用同一个实例，避免每次提示都新建窗口导致闪烁 */
     private val pill = TextView(appContext).apply {
@@ -290,6 +325,20 @@ class LyricOverlayView(
 
     /** 胶囊提示是否已经挂到窗口上 */
     private var pillAttached = false
+
+    /** 解锁把手的窗口参数，未挂载时为 null */
+    private var handleParams: WindowManager.LayoutParams? = null
+
+    /** 解锁把手是否已经挂到窗口上 */
+    private var handleAttached = false
+
+    /** 长按满时长后执行的解锁任务，抬手或离屏时撤销 */
+    private val unlockRunnable = Runnable {
+        if (!style.locked) return@Runnable
+        unlockHandle.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        Log.d(TAG, "unlock handle long press")
+        toggleLock()
+    }
 
     private var style = OverlayStyle()
     private var lines: List<OverlayLine> = emptyList()
@@ -333,15 +382,24 @@ class LyricOverlayView(
     private var activeSpan = 0L
 
     private var anchorPosition = 0L
+
+    /** 锚点最后一次与真实位置对齐的时刻，失效判定与自校准都看它 */
     private var anchorElapsed = SystemClock.elapsedRealtime()
     private var playing = false
     private var speed = 1f
     private var dragging = false
 
+    /**
+     * 播放位置真值来源
+     *
+     * 由插件接到播放服务上，渲染层停推时浮窗靠它把锚点拉回真实位置
+     */
+    var playbackSource: (() -> PlaybackSample?)? = null
+
     private var controlsVisible = false
 
     /** 最后一次打印过的滚动偏移，避免逐帧刷日志 */
-    private var lastScrollLogged = 0
+    private var lastScrollLogged = Float.NEGATIVE_INFINITY
 
     /** 切句过渡的起始时刻，0 表示没有进行中的过渡 */
     private var lineAnimStart = 0L
@@ -399,6 +457,7 @@ class LyricOverlayView(
 
     init {
         buildContent()
+        buildUnlockHandle()
         applyAppearance()
         renderPlaceholder()
     }
@@ -433,6 +492,8 @@ class LyricOverlayView(
         activeIndex = Int.MIN_VALUE
         tick()
         startFrames()
+        handler.removeCallbacks(clockSync)
+        handler.postDelayed(clockSync, CLOCK_SYNC_MS)
         // 竖排或换机后窗口高度可能远大于上次保存位置时的尺寸，首次布局后把窗口收回屏幕内
         pendingClamp = true
         requestLayout()
@@ -457,12 +518,14 @@ class LyricOverlayView(
         params.x = nextX
         params.y = nextY
         runCatching { windowManager.updateViewLayout(this, params) }
+        updateUnlockHandlePosition()
     }
 
     /** 移除浮窗并停止计时，可重复调用 */
     fun hide() {
         endLineAnim()
         dismissPillNow()
+        detachUnlockHandle()
         pendingClamp = false
         if (!attached) {
             stopFrames()
@@ -510,7 +573,10 @@ class LyricOverlayView(
         style = next
         applyAppearance()
         applyLayoutMode()
-        if (attached && lockChanged) applyLockFlags()
+        // 锁定状态切换要重设窗口标志并挂出或收起解锁把手，其余样式变更只需同步把手提示文案
+        if (attached) {
+            if (lockChanged) applyLockFlags() else syncUnlockHandle()
+        }
         if (!attached) return
         // 尺寸上限可能刚变，窗口变窄变矮后要重新收回屏幕内
         pendingClamp = true
@@ -537,6 +603,10 @@ class LyricOverlayView(
         if (attached && playing && this.playing && behind) {
             anchorRewinds++
             Log.d(TAG, "anchor 回退 ${-delta}ms position=$position 预测=$predicted 累计=$anchorRewinds")
+            // 锚点按本次预测原地落位，数值不变，同时把「最后一次对齐」刷到当前时刻，
+            // 否则连续被拦下的重锚会让锚点看起来一直失效，触发无谓的自校准
+            anchorPosition = predicted
+            anchorElapsed = SystemClock.elapsedRealtime()
             this.speed = if (speed > 0f) speed else 1f
             applyAlpha()
             tick()
@@ -550,6 +620,40 @@ class LyricOverlayView(
         if (!attached) return
         tick()
         if (playing) startFrames() else stopFrames()
+    }
+
+    /**
+     * 按播放服务的真实位置校准锚点
+     *
+     * 锚点新鲜时不动：前台的 5Hz 重锚已经把位置盯住了。锚点失效说明渲染层被限流甚至冻结，
+     * 这期间原生的暂停、切歌与 seek 都不会传到浮窗，本地外插会一直走到与实际播放无关的位置，
+     * 此时位置与播放态一律以播放服务为准，暂停与恢复也在这里收尾
+     */
+    private fun syncFromPlaybackService() {
+        val now = SystemClock.elapsedRealtime()
+        if (now - anchorElapsed < ANCHOR_STALE_MS) return
+        val sample = playbackSource?.invoke() ?: return
+        val wasPlaying = playing
+        anchorPosition = sample.position
+        anchorElapsed = now
+        playing = sample.playing
+        speed = if (sample.speed > 0f) sample.speed else 1f
+        applyAlpha()
+        tick()
+        if (!playing) {
+            stopFrames()
+        } else if (!wasPlaying) {
+            startFrames()
+        }
+    }
+
+    /** 锚点失效时的自校准循环，浮窗收起后不再排队 */
+    private val clockSync = object : Runnable {
+        override fun run() {
+            if (!attached) return
+            syncFromPlaybackService()
+            handler.postDelayed(this, CLOCK_SYNC_MS)
+        }
     }
 
     /**
@@ -648,6 +752,8 @@ class LyricOverlayView(
             lastLoggedHeight = height
             post { logGeometry("resize") }
         }
+        // 把手贴的是歌词块的边缘，块一旦改尺寸或换位置就得跟着重算
+        post { updateUnlockHandlePosition() }
         // 实测尺寸只有布局后才知道，而布局过程中改窗口参数会触发重排，因此推到下一帧；
         // changed 覆盖切换竖排导致窗口变高的情况
         if (!pendingClamp && !changed) return
@@ -657,6 +763,8 @@ class LyricOverlayView(
 
     override fun onDetachedFromWindow() {
         stopFrames()
+        // 窗口被系统回收时不会走 hide()，解锁把手是另一个窗口，得在这里一并摘掉
+        detachUnlockHandle()
         // 窗口被系统回收时不会走 hide()，这里同步清掉挂载状态，否则 show() 会直接返回成功
         attached = false
         windowParams = null
@@ -935,17 +1043,21 @@ class LyricOverlayView(
     /**
      * 应用横排宽度上限与竖排高度上限
      *
-     * 横排只给当前行加宽度上限并强制单行，超出的部分交给进度视图内部滚动；
-     * 竖排不限文本宽度，改由 `onMeasure` 把高度上限压给子视图，列字号再按上限收缩
+     * 横排当前行恒为单行：设了宽度上限就按上限收窄，没设就取屏幕可用宽度，装不下的部分交给
+     * 进度视图内部的跑马灯平移，绝不会折成两行；竖排不限文本宽度，改由 `onMeasure` 把高度上限
+     * 压给子视图，列字号再按上限收缩
      */
     private fun applyMeasureCap() {
-        val horizontalCapped = !style.vertical && capWidthPx() > 0
-        tvCurrent.isSingleLine = horizontalCapped
-        tvCurrent.maxWidth = if (horizontalCapped) capWidthPx() else maxWidthPx()
+        val horizontal = !style.vertical
+        val lineCap = if (horizontal) capWidthPx().takeIf { it > 0 } ?: maxWidthPx() else maxWidthPx()
+        tvCurrent.isSingleLine = horizontal
+        tvCurrent.maxWidth = lineCap
         // 翻译与下一行不滚动，但也得跟着上限收窄，否则窗口会被它们撑破上限
-        tvTranslation.maxWidth = if (horizontalCapped) capWidthPx() else maxWidthPx()
-        tvNext.maxWidth = if (horizontalCapped) capWidthPx() else maxWidthPx()
-        tvCurrent.scrollEnabled = horizontalCapped || (style.vertical && capHeightPx() > 0)
+        tvTranslation.maxWidth = lineCap
+        tvNext.maxWidth = lineCap
+        // 横排超宽走跑马灯，进度滚动只在竖排高度受限时用，两套偏移不能同时生效
+        tvCurrent.marqueeEnabled = horizontal
+        tvCurrent.scrollEnabled = style.vertical && capHeightPx() > 0
         tvCurrent.resetScroll()
         requestLayout()
     }
@@ -1020,6 +1132,122 @@ class LyricOverlayView(
     }
 
     /**
+     * 构建解锁把手
+     *
+     * 主窗口锁定后收不到任何触摸，解锁手势只能落在另一个可触摸的小窗口上，因此把手单独成窗；
+     * 按下开始计时，满 [UNLOCK_LONG_PRESS_MS] 才解除锁定，抬手或滑出即作废
+     */
+    private fun buildUnlockHandle() {
+        val pad = dp(7f).toInt()
+        unlockHandle.setImageResource(R.drawable.ic_overlay_lock)
+        unlockHandle.setColorFilter(Color.argb(CONTROL_ICON_ALPHA, 255, 255, 255))
+        unlockHandle.scaleType = ImageView.ScaleType.FIT_CENTER
+        unlockHandle.setPadding(pad, pad, pad, pad)
+        unlockHandle.background = roundedBackground(UNLOCK_HANDLE_COLOR, UNLOCK_HANDLE_DP / 2f)
+        unlockHandle.setOnTouchListener { view, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    view.animate()
+                        .scaleX(HANDLE_PRESS_SCALE)
+                        .scaleY(HANDLE_PRESS_SCALE)
+                        .setDuration(CONTROL_FADE_MS)
+                        .start()
+                    handler.removeCallbacks(unlockRunnable)
+                    handler.postDelayed(unlockRunnable, UNLOCK_LONG_PRESS_MS)
+                }
+
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    handler.removeCallbacks(unlockRunnable)
+                    view.animate().scaleX(1f).scaleY(1f).setDuration(CONTROL_FADE_MS).start()
+                }
+            }
+            // 自己吃掉整段手势，避免再走点击与涟漪，长按计时不会被打断
+            true
+        }
+    }
+
+    /**
+     * 同步解锁把手的挂载状态，只有锁定中的可见浮窗才需要它
+     */
+    private fun syncUnlockHandle() {
+        if (!attached || !style.locked) {
+            detachUnlockHandle()
+            return
+        }
+        unlockHandle.contentDescription = style.labelLocked.ifBlank { style.labelUnlock }
+        if (!handleAttached) {
+            val params = buildHandleParams()
+            val failure = runCatching {
+                windowManager.addView(unlockHandle, params)
+            }.exceptionOrNull()
+            if (failure != null) {
+                Log.w(TAG, "addView 失败，解锁把手未能加入窗口", failure)
+                return
+            }
+            handleParams = params
+            handleAttached = true
+        }
+        updateUnlockHandlePosition()
+    }
+
+    /**
+     * 构建解锁把手的窗口参数
+     *
+     * 与主窗口相反，把手必须可触摸，否则长按无从检测；同样不抢焦点，弹出时不会顶掉输入法
+     * @returns 把手用的叠加窗参数
+     */
+    private fun buildHandleParams(): WindowManager.LayoutParams {
+        val size = dp(UNLOCK_HANDLE_DP.toFloat()).toInt()
+        return WindowManager.LayoutParams(
+            size,
+            size,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+        }
+    }
+
+    /**
+     * 把解锁把手摆到歌词块边缘
+     *
+     * 优先贴在外框上沿右侧，屏幕顶部放不下时改贴下沿，始终落在歌词正文之外；
+     * 用屏幕绝对坐标，主窗口因重力或尺寸变化移动时把手跟着一起走
+     */
+    private fun updateUnlockHandlePosition() {
+        val params = handleParams ?: return
+        if (!handleAttached || width <= 0 || height <= 0) return
+        val origin = IntArray(2)
+        getLocationOnScreen(origin)
+        val screen = appContext.resources.displayMetrics
+        val size = params.width
+        val gap = dp(UNLOCK_HANDLE_GAP_DP).toInt()
+        val maxX = max(0, screen.widthPixels - size)
+        val maxY = max(0, screen.heightPixels - size)
+        val x = (origin[0] + width - size).coerceIn(0, maxX)
+        val above = origin[1] - size - gap
+        val y = if (above >= 0) above else (origin[1] + height + gap).coerceIn(0, maxY)
+        if (params.x == x && params.y == y) return
+        params.x = x
+        params.y = y
+        runCatching { windowManager.updateViewLayout(unlockHandle, params) }
+    }
+
+    /** 移除解锁把手窗口，浮窗隐藏、解锁与窗口被系统回收时调用 */
+    private fun detachUnlockHandle() {
+        handler.removeCallbacks(unlockRunnable)
+        unlockHandle.animate().cancel()
+        unlockHandle.scaleX = 1f
+        unlockHandle.scaleY = 1f
+        if (!handleAttached) return
+        handleAttached = false
+        handleParams = null
+        runCatching { windowManager.removeView(unlockHandle) }
+    }
+
+    /**
      * 构建窗口参数，位置取自上次拖动结果
      *
      * 持久化的 y 是文字外框的位置，窗口因为留了命中余量比文字高两倍余量，
@@ -1043,12 +1271,21 @@ class LyricOverlayView(
         }
     }
 
-    /** 锁定后只禁用拖动与控制条，窗口仍需接收触摸以便双击解锁 */
+    /**
+     * 应用锁定状态
+     *
+     * 锁定后主窗口加上 `FLAG_NOT_TOUCHABLE`，触摸整体落到下层应用，位置也随之外观固定；
+     * 解锁手势改由把手窗口承担，主窗口不再需要、也无法再自己处理锁定态的触摸
+     */
     private fun applyLockFlags() {
         val params = windowParams ?: return
+        val touchFlag =
+            if (style.locked) WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE else 0
         params.flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            touchFlag
         runCatching { windowManager.updateViewLayout(this, params) }
+        syncUnlockHandle()
     }
 
     /** 开始逐帧推进，播放暂停时不会真的排队 */
@@ -1103,19 +1340,26 @@ class LyricOverlayView(
         }
         if (lines.getOrNull(index) == null) return
         tvCurrent.setPlayedRatio(progressOf(position))
+        // 跑马灯的相位只跟行内已经唱过的时长走，暂停或丢帧后恢复都不会停在错误的位置
+        tvCurrent.setMarqueeElapsed((position - activeStart).coerceAtLeast(0L))
         logScrollIfChanged()
     }
 
     /**
      * 滚动偏移变化时打一行
      *
-     * 验收要求「滚动跟随演唱、偏移单调增无回退」，这行日志是唯一能直接看到 offset 的地方
+     * 跑马灯每帧平移几个像素，逐像素打会把日志刷满，因此偏移推进不足
+     * [SCROLL_LOG_STEP_PX] 就跳过；这行日志是唯一能直接看到 offset 的地方
      */
     private fun logScrollIfChanged() {
-        val offset = tvCurrent.scrollAmount.toInt()
-        if (offset == lastScrollLogged) return
+        val offset = tvCurrent.drawnOffset
+        if (abs(offset - lastScrollLogged) < SCROLL_LOG_STEP_PX) return
         lastScrollLogged = offset
-        Log.d(TAG, "scroll offset=$offset enabled=${tvCurrent.scrollEnabled}")
+        Log.d(
+            TAG,
+            "scroll offset=${offset.toInt()} marquee=${tvCurrent.marqueeEnabled} " +
+                "enabled=${tvCurrent.scrollEnabled}",
+        )
     }
 
     /**
@@ -1201,7 +1445,7 @@ class LyricOverlayView(
         activeSpan = spanOf(index)
         val ratio = progressOf(position)
         // 换行会把滚动归零，日志基线也要跟着重置，否则新的一行从 0 起步不会被记录
-        lastScrollLogged = -1
+        lastScrollLogged = Float.NEGATIVE_INFINITY
         if (style.vertical) {
             renderVertical(line, lines.getOrNull(index + 1), ratio)
         } else {
@@ -1307,6 +1551,9 @@ class LyricOverlayView(
         ghost.text = tvCurrent.text
         ghost.setPlayedRatio(tvCurrent.playedRatio)
         ghost.snapScrollTo(tvCurrent.scrollAmount)
+        // 跑马灯的偏移由行内时长回算，叠层接同一份时长就停在同一个位置，切句时旧行不会跳回行首
+        ghost.marqueeEnabled = tvCurrent.marqueeEnabled
+        ghost.setMarqueeElapsed(tvCurrent.marqueeElapsed)
         resetLineTransforms(ghost)
         ghost.visibility = View.VISIBLE
     }
@@ -1557,28 +1804,9 @@ class LyricOverlayView(
         tvNext.visibility = if (artist.isNotEmpty()) View.VISIBLE else View.GONE
     }
 
-    /**
-     * 拦截触摸分发
-     *
-     * 锁定后浮窗必须自己吞掉落在可见区域内的所有触摸，不能再让子视图过一道手：
-     * 双击锁定后控制条还在淡出，控件此时仍是 VISIBLE 且可点击，一旦被子视图拿到事件，
-     * 这几百毫秒内的点击就会真的触发解锁或关闭
-     * @param event - 触摸事件
-     * @returns 锁定态恒为 true，表示事件已被浮窗吞掉
-     */
-    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        if (!style.locked) return super.dispatchTouchEvent(event)
-        if (event.actionMasked == MotionEvent.ACTION_DOWN) logLockedTouch(event)
-        onTouchEvent(event)
-        return true
-    }
-
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (style.locked) {
-            // 锁定后单击什么都不做，只认双击解锁
-            if (event.actionMasked == MotionEvent.ACTION_UP) handleLockedTap()
-            return true
-        }
+        // 锁定后窗口带 FLAG_NOT_TOUCHABLE，事件根本到不了这里；解锁手势由把手窗口负责
+        if (style.locked) return false
         val params = windowParams ?: return false
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
@@ -1620,6 +1848,7 @@ class LyricOverlayView(
         params.x = (startX + dx).toInt().coerceIn(-maxX, maxX)
         params.y = (startY + dy).toInt().coerceIn(0, maxY)
         runCatching { windowManager.updateViewLayout(this, params) }
+        updateUnlockHandlePosition()
     }
 
     /** 结束拖动并持久化位置 */
@@ -1649,39 +1878,11 @@ class LyricOverlayView(
         if (controlsVisible) hideControls() else showControls()
     }
 
-    /** 锁定状态下只认双击解锁，单击不响应 */
-    private fun handleLockedTap() {
-        val now = SystemClock.elapsedRealtime()
-        if (now - lastTapAt <= DOUBLE_TAP_MS) {
-            lastTapAt = 0L
-            toggleLock()
-            return
-        }
-        lastTapAt = now
-    }
-
-    /**
-     * 打印锁定态的落点与命中框
-     *
-     * 锁定后穿透的现场只能靠这几行日志判断：落点小于窗口尺寸说明事件确实进了窗口却漏了出去，
-     * 落点根本不在窗口附近则说明用户点的位置在窗口之外
-     * @param event - 触发本次打印的按下事件
-     */
-    private fun logLockedTouch(event: MotionEvent) {
-        val params = windowParams
-        Log.d(
-            TAG,
-            "locked touch local=${event.x.toInt()},${event.y.toInt()} " +
-                "view=${width}x${height} slop=$hitSlopPx " +
-                "window=${params?.width}x${params?.height}@${params?.x},${params?.y}",
-        )
-    }
-
     /**
      * 切换锁定状态并同步回渲染层
      *
-     * 解锁后直接把控制条摆出来：用户双击解锁的目的就是要操作浮窗，
-     * 省掉「解锁 → 再单击一次才出按钮」这一步
+     * 锁定后窗口整体不可触摸，解锁只剩把手长按这一条路，因此解锁时立刻把控制条摆出来，
+     * 省掉「解锁 → 再点一次才出按钮」这一步
      */
     private fun toggleLock() {
         style = style.copy(locked = !style.locked)
@@ -1704,6 +1905,8 @@ class LyricOverlayView(
     private fun toggleOrientation() {
         style = style.copy(vertical = !style.vertical)
         applyLayoutMode()
+        // 单行与跑马灯只属于横排，切到竖排必须立刻重算，否则会沿用横排的单行测量与跑马灯
+        applyMeasureCap()
         syncControlIcons()
         activeIndex = Int.MIN_VALUE
         tick()

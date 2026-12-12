@@ -56,6 +56,7 @@ import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.ListeningExecutorService
 import com.google.common.util.concurrent.MoreExecutors
 import com.splayer.next.R
+import com.splayer.next.overlay.PlaybackSample
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -1073,6 +1074,18 @@ class SplayerPlaybackService : MediaSessionService() {
         payload.put("currentMediaId", exo?.currentMediaItem?.mediaId.orEmpty())
         payload.put("armedMediaIds", JSArray(armedMediaIds))
         return payload
+    }
+
+    /**
+     * 读取当前播放位置与状态
+     *
+     * 悬浮歌词在渲染层停推时用它自校准锚点：后台限流会打断重锚，
+     * 这期间的位置只能从这里取
+     * @returns 位置、是否正在播放与播放速度，播放器尚未创建时为 null
+     */
+    fun playbackSample(): PlaybackSample? {
+        val exo = player ?: return null
+        return PlaybackSample(exo.currentPosition, exo.isPlaying, exo.playbackParameters.speed)
     }
 
     /**

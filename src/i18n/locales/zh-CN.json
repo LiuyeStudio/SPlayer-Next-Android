@@ -1612,7 +1612,7 @@
       "close": "关闭",
       "permissionRequired": "请先允许「显示在其他应用上层」权限",
       "orientation": "切换竖排/横排",
-      "locked": "双击解锁",
+      "locked": "长按锁图标解锁",
       "windowRejected": "系统拒绝显示悬浮窗，请在系统设置允许本应用「显示在其他应用上层」"
     },
     "desktopLyricOrientation": {

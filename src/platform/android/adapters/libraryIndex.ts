@@ -7,6 +7,7 @@ import type {
 } from "@shared/types/library";
 import type { Album, Artist, AudioQuality, Track } from "@shared/types/player";
 import type { TagEditRequest, TagWriteOutcome, TrackTags } from "@shared/types/tagEditor";
+import type { FolderTreeSource } from "@/utils/folderTree";
 import {
   describeStorageDir,
   isTreeUri,
@@ -441,6 +442,17 @@ const isNestedTree = (existing: string, candidate: string): boolean => {
   return base.length > 0 && target.length > base.length && target.startsWith(`${base}/`);
 };
 
+/**
+ * 同步取扫描根的展示名，树 uri 用卷内路径的末段
+ * @param root - MediaStore 顶层目录名或 SAF 树 uri
+ * @returns 展示名
+ */
+const folderRootLabel = (root: string): string => {
+  if (!isTreeUri(root)) return root;
+  const segments = (treeVolumePath(root).split(":").pop() ?? "").split("/").filter(Boolean);
+  return segments[segments.length - 1] ?? root;
+};
+
 /** 重建 id 索引并失效聚合缓存 */
 const rebuildIndex = (): void => {
   trackById.clear();
@@ -787,6 +799,29 @@ export const scanRootLabel = async (root: string): Promise<string> => {
   if (!isTreeUri(root)) return root;
   const described = await describeStorageDir(root);
   return described.name || root;
+};
+
+/**
+ * 取文件夹树的数据源
+ * 索引里的曲目只记录相对根的位置，渲染层据此按相对路径建树，避免 content uri 被斜杠拆成一串伪目录
+ * @returns 曲目位置映射与扫描根展示名
+ */
+export const getFolderTreeSource = (): FolderTreeSource => {
+  const locations: FolderTreeSource["locations"] = {};
+  const labels: Record<string, string> = {};
+  const used = new Set<string>();
+  for (const [id, relative] of relativePathById) {
+    const root = trackRootById.get(id);
+    if (!root) continue;
+    locations[id] = { root, inner: innerOf(root, relative) };
+    if (labels[root]) continue;
+    // 多个根可能同名（内置存储与 SD 卡都有 Music），用卷路径区分，避免树节点 key 冲突
+    const base = folderRootLabel(root);
+    const label = used.has(base) ? treeVolumePath(root) || base : base;
+    used.add(label);
+    labels[root] = label;
+  }
+  return { locations, labels };
 };
 
 /**

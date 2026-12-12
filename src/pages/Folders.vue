@@ -168,7 +168,7 @@ onMounted(async () => {
         </STree>
       </div>
       <!-- 歌曲列表 -->
-      <div class="flex-1 min-w-0">
+      <div class="flex-1 min-h-0 min-w-0">
         <SongList
           v-if="selectedFolder && selectedTracks.length > 0"
           ref="songListRef"
@@ -227,7 +227,10 @@ onMounted(async () => {
               <IconLucideFolderOpen class="size-4 text-primary shrink-0" />
               <div class="flex-1 min-w-0">
                 <div class="text-sm font-medium truncate">{{ selectedFolder.name }}</div>
-                <div class="text-xs text-on-surface-variant/60 truncate">
+                <div
+                  v-if="selectedFolder.path !== selectedFolder.name"
+                  class="text-xs text-on-surface-variant/60 truncate"
+                >
                   {{ selectedFolder.path }}
                 </div>
               </div>

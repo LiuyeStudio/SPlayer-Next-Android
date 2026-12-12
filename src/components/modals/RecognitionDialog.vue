@@ -78,12 +78,19 @@ watch(phase, (value) => {
   }
 });
 
+watch(pageCount, (count) => {
+  // 设备断开后列表变短，页码要跟着退回有效范围
+  if (page.value > count - 1) page.value = count - 1;
+});
+
 watch(
   () => props.open,
   (value) => {
     if (value) {
       page.value = 0;
       session.reset();
+      // 弹窗常驻不销毁，设备快照要按打开时刻重新拉一次
+      void session.refreshSources();
     } else session.stop(false);
   },
 );

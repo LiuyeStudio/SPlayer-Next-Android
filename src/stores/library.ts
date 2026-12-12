@@ -4,6 +4,7 @@ import type { AlbumSummary, ArtistSummary, ScanProgress } from "@shared/types/li
 import type { Collection } from "@/types/collection";
 import type { ArtistProfile, CoverItem } from "@/types/artist";
 import { buildFolderTree, countFolders } from "@/utils/folderTree";
+import { getFolderTreeSource } from "@/platform/android/adapters/libraryIndex";
 
 const trackDb = localforage.createInstance({ name: "splayer", storeName: "library" });
 
@@ -255,8 +256,10 @@ export const useLibraryStore = defineStore("library", () => {
     cacheTracks(tracks.value);
   };
 
-  /** 文件夹树：按磁盘路径聚合，详见 utils/folderTree */
-  const folderTree = computed(() => buildFolderTree(tracks.value, scanDirs.value));
+  /** 文件夹树：按目录相对路径聚合，数据源由平台层给出，详见 utils/folderTree */
+  const folderTree = computed(() =>
+    buildFolderTree(tracks.value, scanDirs.value, getFolderTreeSource()),
+  );
 
   /** 文件夹总数（递归） */
   const folderCount = computed(() => countFolders(folderTree.value));

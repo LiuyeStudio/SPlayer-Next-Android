@@ -26,6 +26,9 @@ import { useStatusStore } from "@/stores/status";
 /** 默认采集时长 */
 const DEFAULT_DURATION_MS = 8000;
 
+/** 正在进行采集的阶段，选中设备断开时需要据此中止识别 */
+const BUSY_PHASES = new Set<RecognitionPhase>(["capturing", "fingerprinting", "matching"]);
+
 /** 将麦克风采集异常映射为识别错误码 */
 const mapMicError = (error: unknown): RecognitionErrorCode => {
   if (error instanceof DOMException) {
@@ -94,6 +97,8 @@ export const useRecognitionSession = () => {
 
   /**
    * 枚举可用音源并修正当前选中项
+   *
+   * 断开后的设备不能再留在菜单里，选中项消失时还要中止正在用它进行的识别
    * @param supportedValue - 原生采集能力，为 false 时系统声音这条路必然失败
    */
   const loadSources = async (supportedValue: boolean | null): Promise<void> => {
@@ -106,12 +111,32 @@ export const useRecognitionSession = () => {
     if (supportedValue === false) list = list.filter((item) => item.kind === "microphone");
     const fallback = list[0];
     if (!fallback) return;
+    const previous = source.value;
+    const kept = list.find((item) => item.id === previous.id);
     sources.value = list;
-    // 设备热插拔后原选中项可能消失，退回同类型的第一个
-    source.value =
-      list.find((item) => item.id === source.value.id) ??
-      list.find((item) => item.kind === source.value.kind) ??
-      fallback;
+    if (kept) {
+      source.value = kept;
+      return;
+    }
+    // 只有真实设备断开才算失效：授权后枚举结果会从占位麦克风换成带 deviceId 的端点，
+    // 那种情况下采集仍在正常进行，不能打断
+    if (previous.deviceId && BUSY_PHASES.has(phase.value)) stop();
+    // 原选中项消失后退回同类型的第一个，没有同类型设备则用默认音源
+    source.value = list.find((item) => item.kind === previous.kind) ?? fallback;
+  };
+
+  /**
+   * 重新枚举音源
+   *
+   * 设备增删与弹窗重新打开时调用，避免菜单停留在打开应用时的旧快照
+   */
+  const refreshSources = async (): Promise<void> => {
+    await loadSources(supported.value);
+  };
+
+  /** 系统音频设备增删后刷新音源列表 */
+  const handleDeviceChange = (): void => {
+    void refreshSources();
   };
 
   /**
@@ -190,11 +215,13 @@ export const useRecognitionSession = () => {
       await loadSources(value);
     });
     unsubscribe = window.api.recognition.onEvent(handleEvent);
+    navigator.mediaDevices?.addEventListener("devicechange", handleDeviceChange);
   });
 
   onBeforeUnmount(() => {
     stop();
     unsubscribe?.();
+    navigator.mediaDevices?.removeEventListener("devicechange", handleDeviceChange);
   });
 
   return {
@@ -208,5 +235,6 @@ export const useRecognitionSession = () => {
     start,
     stop,
     reset,
+    refreshSources,
   };
 };

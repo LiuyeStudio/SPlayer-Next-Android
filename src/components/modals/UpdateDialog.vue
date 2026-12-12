@@ -32,7 +32,7 @@ const releaseDateText = computed(() => {
     @update:open="update.dialogOpen = $event"
   >
     <div class="flex flex-col gap-4">
-      <p v-if="update.phase === 'error'" role="alert" class="text-sm text-error">
+      <p v-if="update.phase === 'error'" role="alert" class="text-sm text-red-500/85">
         {{ t("update.failed") }}
       </p>
       <!-- 版本 + 元信息 -->

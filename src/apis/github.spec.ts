@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { getLatestRelease } from "./github";
+import { getLatestRelease, getLatestReleaseDetail } from "./github";
 
 const REPO = "https://github.com/LiuyeStudio/SPlayer-Next-Mobile";
 
@@ -49,5 +49,50 @@ describe("getLatestRelease", () => {
       }),
     );
     await expect(getLatestRelease(REPO)).resolves.toBeNull();
+  });
+});
+
+describe("getLatestReleaseDetail", () => {
+  it("带上更新说明与发布时间", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        reply(200, {
+          tag_name: "v1.3.0",
+          html_url: "u",
+          body: "## 中文",
+          published_at: "2026-12-12T07:10:18Z",
+        }),
+      ),
+    );
+    await expect(getLatestReleaseDetail(REPO)).resolves.toEqual({
+      version: "1.3.0",
+      url: "u",
+      notes: "## 中文",
+      publishedAt: "2026-12-12T07:10:18Z",
+    });
+  });
+
+  it("缺少说明与发布时间时回落空串", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => reply(200, { tag_name: "v1.3.0", html_url: "u" })),
+    );
+    await expect(getLatestReleaseDetail(REPO)).resolves.toEqual({
+      version: "1.3.0",
+      url: "u",
+      notes: "",
+      publishedAt: "",
+    });
+  });
+
+  it("网络失败返回 null", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new Error("boom");
+      }),
+    );
+    await expect(getLatestReleaseDetail(REPO)).resolves.toBeNull();
   });
 });

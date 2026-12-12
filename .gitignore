@@ -62,3 +62,6 @@ shot-*.png
 *.keystore
 *.jks
 app-data/
+
+# 本地预览产物（弹窗截图等）
+.preview/

@@ -28,6 +28,14 @@ export interface LatestRelease {
   url: string;
 }
 
+/** 最新发布的完整信息，用于应用内更新弹窗 */
+export interface LatestReleaseDetail extends LatestRelease {
+  /** 发布说明，Markdown 原文 */
+  notes: string;
+  /** 发布时间，ISO 字符串 */
+  publishedAt: string;
+}
+
 /**
  * 从仓库地址解析 GitHub 的 owner/name 标识
  * @param repoUrl - 仓库地址
@@ -42,6 +50,10 @@ interface ReleasePayload {
   tag_name?: string;
   /** 发布页地址 */
   html_url?: string;
+  /** 发布说明，Markdown 原文 */
+  body?: string;
+  /** 发布时间 */
+  published_at?: string;
 }
 
 /**
@@ -98,30 +110,67 @@ export const getContributors = async (): Promise<Contributor[]> => {
 };
 
 /**
+ * 取仓库最新的发布原始响应
+ *
+ * 正式版在本仓库以草稿创建，`releases/latest` 取不到时退到发布列表按版本号挑最高
+ * @param slug - owner/name 标识
+ * @returns 最新发布响应，网络失败或没有发布时为 null
+ */
+const pickLatestRelease = async (slug: string): Promise<ReleasePayload | null> => {
+  const latest = await requestRelease<ReleasePayload>(
+    `https://api.github.com/repos/${slug}/releases/latest`,
+  );
+  if (latest?.tag_name) return latest;
+  const list = await requestRelease<ReleasePayload[]>(
+    `https://api.github.com/repos/${slug}/releases?per_page=20`,
+  );
+  if (!Array.isArray(list)) return null;
+  let best: ReleasePayload | null = null;
+  for (const item of list) {
+    if (!item.tag_name) continue;
+    if (!best || compareVersion(toVersion(item), toVersion(best)) > 0) best = item;
+  }
+  return best;
+};
+
+/**
+ * 去掉标签名的 v 前缀
+ * @param payload - 发布响应
+ * @returns 纯版本号
+ */
+const toVersion = (payload: ReleasePayload): string => (payload.tag_name ?? "").replace(/^v/i, "");
+
+/**
  * 获取仓库最新的发布版本
  *
- * Android 没有主进程更新服务，只能直接比对 GitHub Releases；
- * 正式版在本仓库以草稿创建，`releases/latest` 取不到时退到发布列表按版本号挑最高
+ * Android 没有主进程更新服务，只能直接比对 GitHub Releases
  * @param repoUrl - 仓库地址
  * @returns 最新版本信息，网络失败或没有发布时为 null
  */
 export const getLatestRelease = async (repoUrl: string): Promise<LatestRelease | null> => {
   const slug = toRepoSlug(repoUrl);
   if (!slug) return null;
-  const releasesUrl = `${repoUrl}/releases`;
-  const latest = await requestRelease<ReleasePayload>(
-    `https://api.github.com/repos/${slug}/releases/latest`,
-  );
-  const single = latest ? toLatestRelease(latest, releasesUrl) : null;
-  if (single) return single;
-  const list = await requestRelease<ReleasePayload[]>(
-    `https://api.github.com/repos/${slug}/releases?per_page=20`,
-  );
-  if (!Array.isArray(list)) return null;
-  let best: LatestRelease | null = null;
-  for (const item of list) {
-    const release = toLatestRelease(item, releasesUrl);
-    if (release && (!best || compareVersion(release.version, best.version) > 0)) best = release;
-  }
-  return best;
+  const payload = await pickLatestRelease(slug);
+  return payload ? toLatestRelease(payload, `${repoUrl}/releases`) : null;
+};
+
+/**
+ * 获取最新发布的完整信息，供更新弹窗展示更新说明与日期
+ * @param repoUrl - 仓库地址
+ * @returns 最新版本、发布页、更新说明与发布时间，失败时为 null
+ */
+export const getLatestReleaseDetail = async (
+  repoUrl: string,
+): Promise<LatestReleaseDetail | null> => {
+  const slug = toRepoSlug(repoUrl);
+  if (!slug) return null;
+  const payload = await pickLatestRelease(slug);
+  if (!payload) return null;
+  const release = toLatestRelease(payload, `${repoUrl}/releases`);
+  if (!release) return null;
+  return {
+    ...release,
+    notes: payload.body ?? "",
+    publishedAt: payload.published_at ?? "",
+  };
 };

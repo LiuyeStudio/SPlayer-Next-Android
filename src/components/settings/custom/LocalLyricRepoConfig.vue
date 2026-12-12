@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { describeStorageDir, isTreeUri } from "@/platform/android/core/storage-dir";
+
 defineOptions({ inheritAttrs: false });
 
 const dirs = defineModel<string[]>({ required: true });
@@ -7,8 +9,14 @@ const { t } = useI18n();
 
 const open = ref(false);
 
+/** 目录地址 → 展示名，树 uri 需要异步翻译成目录名 */
+const names = ref<Record<string, string>>({});
+
+/** 组件是否已卸载，异步解析回来的结果不再回填 */
+let disposed = false;
+
 /**
- * 提取用于列表显示的目录名称
+ * 提取普通路径的末段作为展示名
  * @param dir - 目录路径
  * @returns 展示名称
  */
@@ -16,6 +24,35 @@ const folderName = (dir: string): string => {
   const parts = dir.replace(/\\/g, "/").split("/").filter(Boolean);
   return parts[parts.length - 1] || dir;
 };
+
+/**
+ * 解析目录展示名，SAF 树 uri 交给存储层换成系统给出的目录名
+ * @param dir - 目录路径或树 uri
+ */
+const resolveName = async (dir: string): Promise<void> => {
+  if (!isTreeUri(dir)) {
+    names.value = { ...names.value, [dir]: folderName(dir) };
+    return;
+  }
+  const described = await describeStorageDir(dir);
+  if (disposed) return;
+  names.value = { ...names.value, [dir]: described.name };
+};
+
+/** 批量解析当前目录的展示名，只处理尚无缓存的部分 */
+const resolveNames = async (): Promise<void> => {
+  for (const dir of dirs.value) {
+    if (names.value[dir]) continue;
+    await resolveName(dir);
+  }
+};
+
+/**
+ * 取目录展示名，未解析完时先用末段占位
+ * @param dir - 目录路径或树 uri
+ * @returns 展示名称
+ */
+const labelOf = (dir: string): string => names.value[dir] ?? folderName(dir);
 
 /** 添加所选歌词目录，并保留用户指定的顺序 */
 const choose = async () => {
@@ -31,6 +68,22 @@ const choose = async () => {
 const remove = (dir: string) => {
   dirs.value = dirs.value.filter((item) => item !== dir);
 };
+
+watch(open, (value) => {
+  if (value) void resolveNames();
+});
+
+watch(
+  dirs,
+  () => {
+    void resolveNames();
+  },
+  { immediate: true },
+);
+
+onBeforeUnmount(() => {
+  disposed = true;
+});
 </script>
 
 <template>
@@ -51,8 +104,10 @@ const remove = (dir: string) => {
       >
         <IconLucideFolderOpen class="size-4 shrink-0 text-on-surface-variant" />
         <div class="min-w-0 flex-1">
-          <div class="truncate text-sm text-on-surface">{{ folderName(dir) }}</div>
-          <div class="truncate text-xs text-on-surface-variant/60">{{ dir }}</div>
+          <div class="truncate text-sm text-on-surface">{{ labelOf(dir) }}</div>
+          <div v-if="!isTreeUri(dir)" class="truncate text-xs text-on-surface-variant/60">
+            {{ dir }}
+          </div>
         </div>
         <SButton
           variant="ghost"

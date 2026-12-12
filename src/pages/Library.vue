@@ -6,6 +6,7 @@ import type { DropdownMenuItem } from "@/components/ui/SDropdownMenu.vue";
 import { useLibraryStore } from "@/stores/library";
 import SongList from "@/components/list/SongList.vue";
 import { useBatchToggle } from "@/composables/useBatchToggle";
+import { useResponsiveLayout } from "@/composables/useResponsiveLayout";
 import { formatFileSize } from "@/utils/format";
 import IconFolderOpen from "~icons/lucide/folder-open";
 import IconRefreshCw from "~icons/lucide/refresh-cw";
@@ -58,6 +59,9 @@ const scanPercent = computed(() => {
 
 // 目录管理弹窗
 const folderDialogOpen = ref(false);
+
+/** 窄屏把目录管理弹窗改成页面式，弹层内容才能独立滚动且不被手势条遮挡 */
+const { isCompact } = useResponsiveLayout();
 
 const moreMenuItems = computed<DropdownMenuItem[]>(() => [
   { key: "folders", label: t("library.folders"), icon: IconFolderOpen },
@@ -242,6 +246,7 @@ onUnmounted(() => {
       :title="t('library.folders')"
       :description="t('library.foldersDescription')"
       width="480px"
+      :fullscreen="isCompact"
     >
       <FolderManager @added="handleFolderAdded" />
     </SDialog>

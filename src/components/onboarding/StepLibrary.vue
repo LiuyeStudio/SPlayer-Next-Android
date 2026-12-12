@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import { useLibraryStore } from "@/stores/library";
+import { describeStorageDir, isTreeUri } from "@/platform/android/core/storage-dir";
+import { toast } from "@/composables/useToast";
+import { ErrorCode } from "@shared/types/errors";
 import IconLucideFolderOpen from "~icons/lucide/folder-open";
 import IconLucidePlus from "~icons/lucide/plus";
 import IconLucideX from "~icons/lucide/x";
@@ -11,9 +14,65 @@ const { t } = useI18n();
 const emit = defineEmits<{ (e: "next"): void; (e: "back"): void; (e: "skip"): void }>();
 const libraryStore = useLibraryStore();
 
+/** 目录地址 → 展示名，树 uri 需要异步翻译成目录名 */
+const labels = ref<Record<string, string>>({});
+
+/** 组件是否已卸载，异步解析回来的结果不再回填 */
+let disposed = false;
+
+/**
+ * 提取普通路径的末段作为展示名
+ * @param dir - 目录路径
+ * @returns 展示名称
+ */
+const folderName = (dir: string): string => {
+  const parts = dir.replace(/\\/g, "/").split("/").filter(Boolean);
+  return parts[parts.length - 1] || dir;
+};
+
+/**
+ * 取目录展示名，未解析完时先用末段占位
+ * @param dir - 目录路径或树 uri
+ * @returns 展示名称
+ */
+const labelOf = (dir: string): string => labels.value[dir] ?? folderName(dir);
+
+/** 批量解析当前目录的展示名，只处理尚无缓存的部分 */
+const resolveNames = async (): Promise<void> => {
+  for (const dir of libraryStore.scanDirs) {
+    if (labels.value[dir]) continue;
+    const name = isTreeUri(dir) ? (await describeStorageDir(dir)).name : folderName(dir);
+    if (disposed) return;
+    labels.value = { ...labels.value, [dir]: name };
+  }
+};
+
+onBeforeUnmount(() => {
+  disposed = true;
+});
+
+watch(
+  () => libraryStore.scanDirs,
+  () => {
+    void resolveNames();
+  },
+  { immediate: true },
+);
+
 /** 添加扫描目录，目录选择由主进程弹出 */
 const addFolder = async (): Promise<void> => {
-  await libraryStore.addScanDir();
+  const res = await libraryStore.addScanDir();
+  if (res.success) {
+    await resolveNames();
+    return;
+  }
+  if (res.error === ErrorCode.SCAN_DIR_EXISTS) {
+    toast.warning(t("library.folderExists"));
+  } else if (res.error === ErrorCode.SCAN_DIR_NESTED) {
+    toast.warning(t("library.nestedHint"));
+  } else if (res.error !== ErrorCode.SCAN_DIR_NOT_SELECTED && res.error) {
+    toast.error(res.error);
+  }
 };
 
 /**
@@ -33,6 +92,7 @@ const startScan = async (): Promise<void> => {
 onMounted(() => {
   // 只读取已有目录，不触发扫描
   if (!libraryStore.initialized) void libraryStore.load();
+  void resolveNames();
 });
 </script>
 
@@ -76,7 +136,9 @@ onMounted(() => {
           :key="dir"
           class="group flex items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-on-surface/8"
         >
-          <span class="min-w-0 flex-1 truncate text-xs" :title="dir">{{ dir }}</span>
+          <span class="min-w-0 flex-1 truncate text-xs" :title="labelOf(dir)">
+            {{ labelOf(dir) }}
+          </span>
           <SButton
             variant="ghost"
             circle

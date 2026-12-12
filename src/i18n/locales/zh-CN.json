@@ -337,7 +337,7 @@
       "system": "桌面音频",
       "microphone": "麦克风",
       "systemAudio": "桌面音频",
-      "builtinMic": "内置麦克风",
+      "builtinMic": "默认麦克风",
       "externalMic": "外接麦克风",
       "micFallback": "麦克风 {index}",
       "current": "当前设备",
@@ -920,7 +920,9 @@
     "foldersDescription": "文件夹内歌曲增删自动同步",
     "removeFolder": "移除此目录",
     "removeFolderConfirm": "移除该目录后，其中的歌曲将从音乐库中删除！",
-    "nestedHint": "该目录与已添加目录嵌套，已自动跳过"
+    "nestedHint": "该目录与已添加目录嵌套，已自动跳过",
+    "loadMore": "加载更多",
+    "folderExists": "该文件夹已在曲库中"
   },
   "settings": {
     "title": "设置",
@@ -2358,6 +2360,11 @@
         "control": "控制类",
         "unknown": "其他插件"
       },
+      "kindTag": {
+        "source": "音源",
+        "control": "控制",
+        "unknown": "其他"
+      },
       "emptySource": "暂无音源插件",
       "emptySourceHint": "音源插件接入网易云、QQ 音乐、酷狗等第三方接口，装好后在搜索页选择对应平台即可使用",
       "emptyControl": "暂无控制类插件",
@@ -2368,14 +2375,14 @@
       "test": {
         "menu": "测试",
         "title": "插件测试",
-        "subtitle": "逐个音源请求一次轻量搜索，单独记录每个平台的音质与延时",
+        "subtitle": "逐个音源探测一次，记录各平台的音质与延时",
         "run": "重新测试",
         "running": "测试中",
         "supportSearch": "支持搜索",
         "noSearch": "不支持搜索",
-        "latency": "延时",
+        "latency": "音源延时",
         "testing": "测试中…",
-        "skipSearch": "未声明搜索能力",
+        "skipSearch": "无法测试",
         "quality": "音质",
         "qualityName": {
           "hiRes": "Hi-Res",
@@ -2384,8 +2391,8 @@
           "sq": "标准",
           "lq": "低品质"
         },
-        "summary": "{ok} / {total} 个音源搜索可用",
-        "noSearchableSources": "该插件没有声明搜索能力的音源",
+        "summary": "{ok} / {total} 个音源响应正常",
+        "noSearchableSources": "该插件没有可测试的音源",
         "noSources": "该插件没有上报音源",
         "reason": {
           "timeout": "连接超时",
@@ -2613,9 +2620,8 @@
     },
     "androidStoragePanel": {
       "label": "存储与缓存",
-      "description": "缓存与下载文件都存放在应用私有目录，卸载应用会一并删除",
-      "cleared": "文件缓存已清空",
-      "downloadUnsupported": "当前安装包暂不支持选择下载目录"
+      "description": "缓存默认存放在应用私有目录，下载默认保存到系统「音乐」文件夹，两者都可以更换到其他文件夹",
+      "cleared": "文件缓存已清空"
     },
     "notificationLyricAsTitle": {
       "label": "通知栏歌词",

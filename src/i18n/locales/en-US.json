@@ -337,7 +337,7 @@
       "system": "Desktop audio",
       "microphone": "Microphone",
       "systemAudio": "Desktop audio",
-      "builtinMic": "Built-in microphone",
+      "builtinMic": "Default mic",
       "externalMic": "External microphone",
       "micFallback": "Microphone {index}",
       "current": "Current device",
@@ -920,7 +920,9 @@
     "foldersDescription": "Songs are automatically synced when added or removed",
     "removeFolder": "Remove Directory",
     "removeFolderConfirm": "Removing this directory will delete its songs from the library!",
-    "nestedHint": "Folder is nested with an existing one; skipped"
+    "nestedHint": "Folder is nested with an existing one; skipped",
+    "loadMore": "Load more",
+    "folderExists": "This folder is already in the library"
   },
   "settings": {
     "title": "Settings",
@@ -2358,6 +2360,11 @@
         "control": "Control",
         "unknown": "Other"
       },
+      "kindTag": {
+        "source": "Source",
+        "control": "Control",
+        "unknown": "Other"
+      },
       "emptySource": "No source plugins",
       "emptySourceHint": "Source plugins hook up third-party providers such as NetEase, QQ Music or Kugou; pick the platform on the search page after installing",
       "emptyControl": "No control plugins",
@@ -2368,14 +2375,14 @@
       "test": {
         "menu": "Test",
         "title": "Plugin test",
-        "subtitle": "Sends one lightweight search per source and records each platform's quality and latency",
+        "subtitle": "Probes each source once and records its quality and latency",
         "run": "Run again",
         "running": "Testing",
         "supportSearch": "Searchable",
         "noSearch": "No search",
-        "latency": "Latency",
+        "latency": "Source latency",
         "testing": "Testing…",
-        "skipSearch": "No search capability",
+        "skipSearch": "Not testable",
         "quality": "Quality",
         "qualityName": {
           "hiRes": "Hi-Res",
@@ -2384,8 +2391,8 @@
           "sq": "SQ",
           "lq": "LQ"
         },
-        "summary": "{ok} / {total} sources searchable",
-        "noSearchableSources": "This plugin declared no searchable source",
+        "summary": "{ok} / {total} sources responding",
+        "noSearchableSources": "This plugin declared no testable source",
         "noSources": "This plugin reported no sources",
         "reason": {
           "timeout": "Connection timed out",
@@ -2613,9 +2620,8 @@
     },
     "androidStoragePanel": {
       "label": "Storage & Cache",
-      "description": "Caches and downloads live in the private app directory and are removed with the app",
-      "cleared": "File caches cleared",
-      "downloadUnsupported": "This build cannot pick a download folder yet"
+      "description": "Caches live in the app's private folder and downloads go to the system Music folder by default; both can be moved to another folder",
+      "cleared": "File caches cleared"
     },
     "notificationLyricAsTitle": {
       "label": "Notification lyrics",

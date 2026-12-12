@@ -10,10 +10,12 @@ import { getQualityLabel } from "@/utils/quality";
 import { navigateToArtist } from "@/utils/navigate";
 import { setPlayerExpanded } from "@/services/playerTransition";
 import { resolvePreviewFontSize } from "@/utils/lyric/fontSize";
+import { INTERLUDE_TEXT } from "@/utils/lyric/interlude";
 import {
   buildPreviewWindow,
   buildWaitingWindow,
   fitPreviewRows,
+  type PreviewLyricLine,
 } from "@/utils/lyric/previewWindow";
 import PlayerCover from "../../shared/PlayerCover.vue";
 
@@ -134,6 +136,20 @@ const lyricFontSize = computed(() => resolvePreviewFontSize(settings.lyric.fontS
 const lyricLineHeight = computed(() => Math.round(lyricFontSize.value * 1.55));
 /** 窗口高度恒为三行，当前行折行时靠少显示一句相邻歌词保持总行数不变 */
 const lyricWindowHeight = computed(() => lyricLineHeight.value * LYRIC_WINDOW_SIZE);
+
+/** 等待点个数，与单行文本界面里的三个点保持一致 */
+const WAIT_DOT_COUNT = 3;
+/** 等待点直径跟随预览字号，间奏与前奏时要有足够的存在感 */
+const waitDotSize = computed(() => Math.max(8, Math.round(lyricFontSize.value * 0.3)));
+/** 等待点间距 */
+const waitDotGap = computed(() => Math.max(6, Math.round(waitDotSize.value * 0.9)));
+
+/**
+ * 判断预览行是否为等待点
+ * @param line - 预览窗口中的一行
+ * @returns 该行是间奏或前奏的等待点时为 true
+ */
+const isWaitRow = (line: PreviewLyricLine): boolean => line.text === INTERLUDE_TEXT;
 
 /** 竖屏内容区：居中时整列垂直居中，否则自上而下排布 */
 const contentClass = computed(() => {
@@ -293,28 +309,53 @@ watch(
               :key="`lyric-roll-${currentIndex}`"
               class="s-lyric-roll flex w-full min-w-0 flex-col items-center"
             >
-              <span
-                v-for="line in renderedLines"
-                :key="line.key"
-                :ref="(el) => bindCurrentLine(el as Element | null, line.isCurrent)"
-                class="w-full min-w-0 max-w-full bg-clip-text text-transparent"
-                :class="[
-                  line.isCurrent
-                    ? 'line-clamp-2 whitespace-pre-wrap break-words font-semibold'
-                    : 'block truncate',
-                  line.isEdge ? 'opacity-45 blur-[2px]' : '',
-                ]"
-                :style="{
-                  minHeight: `${lyricLineHeight}px`,
-                  lineHeight: `${lyricLineHeight}px`,
-                  fontSize: `${line.isCurrent ? lyricFontSize : lyricFontSize - 1}px`,
-                  backgroundImage: line.isCurrent
-                    ? LYRIC_GRADIENT_PRIMARY
-                    : LYRIC_GRADIENT_SECONDARY,
-                }"
-              >
-                {{ line.text }}
-              </span>
+              <template v-for="line in renderedLines" :key="line.key">
+                <span
+                  v-if="isWaitRow(line)"
+                  :ref="(el) => bindCurrentLine(el as Element | null, line.isCurrent)"
+                  role="img"
+                  :aria-label="INTERLUDE_TEXT"
+                  class="flex w-full min-w-0 max-w-full items-center justify-center"
+                  :class="line.isEdge ? 'opacity-45 blur-[2px]' : ''"
+                  :style="{
+                    minHeight: `${lyricLineHeight}px`,
+                    height: `${lyricLineHeight}px`,
+                    gap: `${waitDotGap}px`,
+                  }"
+                >
+                  <i
+                    v-for="dot in WAIT_DOT_COUNT"
+                    :key="dot"
+                    class="s-wait-dot block rounded-full"
+                    :style="{
+                      width: `${waitDotSize}px`,
+                      height: `${waitDotSize}px`,
+                      animationDelay: `${(dot - 1) * 150}ms`,
+                    }"
+                  />
+                </span>
+                <span
+                  v-else
+                  :ref="(el) => bindCurrentLine(el as Element | null, line.isCurrent)"
+                  class="w-full min-w-0 max-w-full bg-clip-text text-transparent"
+                  :class="[
+                    line.isCurrent
+                      ? 'line-clamp-2 whitespace-pre-wrap break-words font-semibold'
+                      : 'block truncate',
+                    line.isEdge ? 'opacity-45 blur-[2px]' : '',
+                  ]"
+                  :style="{
+                    minHeight: `${lyricLineHeight}px`,
+                    lineHeight: `${lyricLineHeight}px`,
+                    fontSize: `${line.isCurrent ? lyricFontSize : lyricFontSize - 1}px`,
+                    backgroundImage: line.isCurrent
+                      ? LYRIC_GRADIENT_PRIMARY
+                      : LYRIC_GRADIENT_SECONDARY,
+                  }"
+                >
+                  {{ line.text }}
+                </span>
+              </template>
             </div>
           </button>
         </div>
@@ -322,3 +363,31 @@ watch(
     </div>
   </div>
 </template>
+
+<style scoped>
+.s-wait-dot {
+  background-color: rgb(var(--s-cover) / 0.92);
+  box-shadow: 0 0 0.4rem rgb(var(--s-cover) / 0.35);
+  animation: s-wait-dot-breathe 1.5s ease-in-out infinite;
+}
+
+@keyframes s-wait-dot-breathe {
+  0%,
+  100% {
+    opacity: 0.35;
+    transform: scale(0.8);
+  }
+
+  50% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .s-wait-dot {
+    animation: none;
+    opacity: 0.9;
+  }
+}
+</style>

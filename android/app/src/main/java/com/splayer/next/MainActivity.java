@@ -24,6 +24,7 @@ import com.splayer.next.plugins.SplayerLibraryPlugin;
 import com.splayer.next.plugins.SplayerLyricOverlayPlugin;
 import com.splayer.next.plugins.SplayerPlayerPlugin;
 import com.splayer.next.plugins.SplayerStorePlugin;
+import com.splayer.next.plugins.SplayerStoragePlugin;
 import com.splayer.next.plugins.SplayerSystemPlugin;
 import com.splayer.next.plugins.SplayerWindowPlugin;
 
@@ -54,6 +55,7 @@ public class MainActivity extends BridgeActivity {
     protected void onCreate(Bundle savedInstanceState) {
         // 插件必须在 super.onCreate 之前注册，Capacitor 才会在桥初始化时加载
         registerPlugin(SplayerStorePlugin.class);
+        registerPlugin(SplayerStoragePlugin.class);
         registerPlugin(SplayerHttpPlugin.class);
         registerPlugin(SplayerPlayerPlugin.class);
         registerPlugin(SplayerLibraryPlugin.class);

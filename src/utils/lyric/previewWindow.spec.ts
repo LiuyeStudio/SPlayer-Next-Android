@@ -50,10 +50,10 @@ describe("歌词预览窗口", () => {
   });
 
   it("越界行补空文本并保留占位", () => {
-    const lines = [makeLine(1000, 2000, ["甲"]), makeLine(2000, 3000, ["乙"])];
+    const lines = [makeLine(0, 1000, ["甲"]), makeLine(1000, 2000, ["乙"])];
 
     const head = buildPreviewWindow(lines, 0, 3);
-    expect(head.map((row) => row.text)).toEqual(["", "", "甲"]);
+    expect(head.map((row) => row.text)).toEqual(["", "甲", "乙"]);
     expect(head.map((row) => row.isEdge)).toEqual([true, false, true]);
 
     const tail = buildPreviewWindow(lines, 3500, 3);
@@ -148,13 +148,24 @@ describe("歌词预览窗口", () => {
     expect(window.map((row) => row.text)).toEqual(["", "甲", ""]);
   });
 
-  it("首句开口之前不误判为等待段", () => {
+  it("首句开口之前的前奏整段显示等待点", () => {
     const lines = [makeLine(1000, 2000, ["甲"]), makeLine(9000, 10000, ["乙"])];
 
     const window = buildPreviewWindow(lines, 500, 3);
 
-    expect(window.map((row) => row.text)).toEqual(["", "", "甲"]);
+    expect(window.map((row) => row.text)).toEqual(["", INTERLUDE_TEXT, "甲"]);
+    expect(window.map((row) => row.key)).toEqual(["lyric-empty--1", "lyric-wait--1", "lyric-0"]);
+    expect(window.map((row) => row.isCurrent)).toEqual([false, true, false]);
     expect(window.map((row) => row.isEdge)).toEqual([true, false, true]);
+  });
+
+  it("首句开口时退出前奏等待点", () => {
+    const lines = [makeLine(1000, 2000, ["甲"]), makeLine(9000, 10000, ["乙"])];
+
+    const window = buildPreviewWindow(lines, 1000, 3);
+
+    expect(window.map((row) => row.text)).toEqual(["", "甲", "乙"]);
+    expect(window[1].isCurrent).toBe(true);
   });
 });
 

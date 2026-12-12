@@ -7,6 +7,11 @@ import { useDownloadStore } from "@/stores/download";
 import { useDownload } from "@/composables/useDownload";
 import { dialog } from "@/composables/useDialog";
 import { platform } from "@/platform/capabilities";
+import {
+  resolveDownloadPath,
+  resolveDownloadTarget,
+} from "@/platform/android/adapters/downloadsApi";
+import { openStorageTarget } from "@/platform/android/core/storage-dir";
 import { isLosslessQuality, getQualityLabel } from "@/utils/quality";
 import { formatTime } from "@/utils/time";
 import { formatFileSize } from "@/utils/format";
@@ -61,10 +66,10 @@ const sizeText = (task: DownloadTask): string => {
 };
 
 /** 已完成任务 → 可播本地 Track（播放下载下来的文件而非重新联网） */
-const toLocalTrack = (task: DownloadTask): Track => ({
+const toLocalTrack = async (task: DownloadTask): Promise<Track> => ({
   ...task.track,
   source: "local",
-  path: task.filePath,
+  path: (await resolveDownloadPath(task.filePath!)) ?? task.filePath!,
   id: task.filePath!,
 });
 
@@ -76,17 +81,18 @@ const isPlaying = (task: DownloadTask): boolean =>
   isDone(task) && media.track?.id === task.filePath;
 
 /** 在可播放队列中定位并播放 */
-const playTask = (task: DownloadTask): void => {
+const playTask = async (task: DownloadTask): Promise<void> => {
   const index = playableTasks.value.findIndex((item) => item.taskId === task.taskId);
-  if (index >= 0)
-    void player.playFrom(playableTasks.value.map(toLocalTrack), { startIndex: index });
+  if (index < 0) return;
+  const tracks = await Promise.all(playableTasks.value.map(toLocalTrack));
+  void player.playFrom(tracks, { startIndex: index });
 };
 
 /** 序号位点击：正在播放则切换，否则播放 */
 const onIndexClick = (task: DownloadTask): void => {
   if (!isDone(task)) return;
   if (isPlaying(task)) player.togglePlay();
-  else playTask(task);
+  else void playTask(task);
 };
 
 const rowClass = (task: DownloadTask): string => {
@@ -98,9 +104,13 @@ const rowClass = (task: DownloadTask): string => {
   return base;
 };
 
-/** 在文件管理器中定位下载的文件 */
-const openFolder = (task: DownloadTask): void => {
-  if (task.filePath) window.api.system.showInExplorer(task.filePath);
+/** 在文件管理器中定位下载的文件，外部目录条目只能按 content 地址交给系统应用打开 */
+const openFolder = async (task: DownloadTask): Promise<void> => {
+  if (!task.filePath) return;
+  const target = await resolveDownloadTarget(task.filePath);
+  if (!target) return;
+  if (target.startsWith("content://")) void openStorageTarget(target);
+  else void window.api.system.showInExplorer(target);
 };
 
 /** 二次确认后删除已下载的本地文件并移除记录 */
@@ -114,10 +124,9 @@ const confirmDelete = async (task: DownloadTask): Promise<void> => {
 };
 
 /** 播放全部已完成（供下载页顶栏调用） */
-const playAll = (): void => {
-  if (playableTasks.value.length > 0) {
-    void player.playFrom(playableTasks.value.map(toLocalTrack));
-  }
+const playAll = async (): Promise<void> => {
+  if (playableTasks.value.length === 0) return;
+  void player.playFrom(await Promise.all(playableTasks.value.map(toLocalTrack)));
 };
 
 defineExpose({ playAll });

@@ -13,7 +13,7 @@ const emit = defineEmits<{ (event: "update:open", value: boolean): void }>();
 
 const { t } = useI18n();
 
-/** 测试结果状态：进行中 / 成功 / 失败 / 未声明搜索能力 */
+/** 测试结果状态：进行中 / 成功 / 失败 / 无法测试 */
 type TestState = "running" | "ok" | "fail" | "skip";
 
 interface Row {
@@ -35,7 +35,7 @@ const CONNECT_TIMEOUT_MS = 5000;
 /** 超时错误的固定标识，展示层据此换成当前语言的文案 */
 const TIMEOUT_ERROR = "PLUGIN_TEST_TIMEOUT";
 
-/** 测试用搜索词，选一首各平台都有的歌，便于横向对比 */
+/** 探测用关键词，选一首各平台都有的歌，便于横向对比 */
 const PROBE_KEYWORD = "晴天";
 
 /** 音质码到 i18n key 后缀的映射，插件上报的音质标识带连字符，不能直接拼进 key */
@@ -86,7 +86,7 @@ const reasonOf = (error: unknown): string => {
   return pluginErrorText(error) || t("settings.plugins.test.reason.unknown");
 };
 
-/** 逐源各打一次轻量搜索，各自计时，互不影响 */
+/** 逐源各探测一次，各自计时，互不影响 */
 const runTest = async (): Promise<void> => {
   const pluginId = props.info?.manifest.id;
   if (!pluginId) return;
@@ -152,7 +152,7 @@ const searchableTotal = computed(() => rows.value.filter((row) => row.searchable
 const reachable = computed(() => rows.value.filter((row) => row.state === "ok").length);
 
 /**
- * 行内的延时文案：成功报实测毫秒，进行中报测试中，失败报原因，跳过时说明为什么没测
+ * 行内的音源延时文案：成功报实测毫秒，进行中报测试中，失败报原因，跳过时说明为什么没测
  * @param row - 当前音源的结果行
  * @returns 一行状态文案
  */

@@ -89,7 +89,7 @@ describe("PluginTestDialog", () => {
     expect(text).toContain("酷狗");
     expect(text).toContain("支持搜索");
     expect(text).toContain("不支持搜索");
-    expect(text).toContain("未声明搜索能力");
+    expect(text).toContain("无法测试");
     expect(text).not.toContain("直链");
   });
 

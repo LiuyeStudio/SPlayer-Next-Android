@@ -41,6 +41,14 @@ const statusTag = computed<{ type: TagType; key: string }>(() => {
   }
 });
 
+/** 插件类别短标签，音源优先，判不出类别归到其他 */
+const kindTag = computed<{ type: TagType; key: string }>(() => {
+  const kinds = props.info.kinds ?? [];
+  if (kinds.includes("source")) return { type: "info", key: "source" };
+  if (kinds.includes("control")) return { type: "warning", key: "control" };
+  return { type: "default", key: "unknown" };
+});
+
 const settings = computed(() =>
   props.info.status.state === "ready" ? (props.info.status.settings ?? []) : [],
 );
@@ -88,6 +96,9 @@ const onMenuSelect = (key: string): void => {
   >
     <!-- 待更新：紧贴名字 -->
     <template #name-suffix>
+      <STag size="tiny" round variant="soft" :type="kindTag.type" class="shrink-0">
+        {{ t(`settings.plugins.kindTag.${kindTag.key}`) }}
+      </STag>
       <SButton
         v-if="info.updateInfo"
         class="shrink-0"

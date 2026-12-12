@@ -15,6 +15,7 @@ import type {
 } from "@shared/types/lyrics";
 import type { Platform } from "@shared/types/platform";
 import type { Track } from "@shared/types/player";
+import { pickStorageDirectory } from "../core/storage-dir";
 import { matchLocalLyric } from "./local";
 import { fetchNeteaseLyric, matchNeteaseByQuery, searchNeteaseCandidates } from "./netease";
 import {
@@ -168,5 +169,8 @@ export const androidLyricsApi: LyricsApi = {
     }
   },
 
-  pickLyricRepoDir: async () => null,
+  pickLyricRepoDir: async () => {
+    const picked = await pickStorageDirectory();
+    return picked.canceled || !picked.dir ? null : picked.dir;
+  },
 };

@@ -49,7 +49,11 @@ const DESTROY_DELAY_MS = 180;
 const containerStyle = computed(() => ({
   width: `min(${props.width}, calc(100vw - 1.5rem))`,
   height: props.height === "auto" ? undefined : props.height,
-  maxHeight: props.height === "auto" ? "85vh" : undefined,
+  // 窄屏卡片同样要避开状态栏与手势条，否则内容被裁掉后无法通过内部滚动看到
+  maxHeight:
+    props.height === "auto"
+      ? "min(85vh, calc(100dvh - var(--safe-top) - var(--safe-bottom) - 1.5rem))"
+      : undefined,
   // 居中定位写进内联样式，避免工具类缺失或宽度变化时卡片贴边
   left: "50%",
   top: props.top ?? "50%",
@@ -186,7 +190,7 @@ const setOpen = (val: boolean): void => {
         <!-- 内容 -->
         <div
           data-dialog-body
-          class="flex-1 min-h-0 overflow-y-auto text-sm"
+          class="flex-1 min-h-0 overflow-y-auto text-sm overscroll-contain [-webkit-overflow-scrolling:touch]"
           :class="[
             height === 'auto' && 'px-5',
             height === 'auto' && !title && 'pt-4',

@@ -91,6 +91,8 @@
     <!-- 本地曲库 -->
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+    <!-- 公共目录写入：Android 10 起走 MediaStore 不需要权限，更早的系统才需要运行时申请 -->
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
     <!-- 桌面歌词浮窗，运行时还需在系统设置里单独授权 -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- 听歌识曲：WebView 的 getUserMedia 需要运行时授予录音权限，

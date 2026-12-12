@@ -1,5 +1,6 @@
 import type {
   DownloadApi,
+  DownloadFolderScheme,
   DownloadProgress,
   DownloadRequest,
   DownloadResolvePayload,
@@ -10,15 +11,22 @@ import type {
 } from "@shared/types/download";
 import type { Track } from "@shared/types/player";
 import { ErrorCode } from "@shared/types/errors";
+import { getConfigValue, setConfigValue } from "../core/settings-store";
+import {
+  copyFileToStorage,
+  DEFAULT_DOWNLOAD_ROOT,
+  ensureStorageAccess,
+  isMediaStoreRoot,
+  isTreeUri,
+  pickStorageDirectory,
+  removeStorageEntry,
+  resolveStorageEntry,
+  storageEntryUrl,
+  writeStorageText,
+} from "../core/storage-dir";
 import { httpPlugin } from "../plugins/http";
 import { storePlugin } from "../plugins/store";
-import {
-  dataFilePath,
-  downloadsDirectory,
-  readDataJson,
-  renderablePath,
-  writeDataJson,
-} from "./dataStore";
+import { dataFilePath, readDataJson, renderablePath, writeDataJson } from "./dataStore";
 
 /** 下载记录文件结构，落盘为 downloads.json */
 interface DownloadFile {
@@ -33,6 +41,20 @@ const FILE_VERSION = 1;
 
 /** 文件名最大长度，避免超出文件系统限制 */
 const MAX_NAME_LENGTH = 120;
+
+/** 外部目录条目的固定前缀，与普通应用私有路径区分开 */
+const STORAGE_PATH_PREFIX = "tree:";
+
+/** 外部目录条目在任务记录里的分隔符，树 uri 与 MediaStore 根都不含该字符 */
+const STORAGE_PATH_SEPARATOR = "|";
+
+/** 任务记录里的外部目录条目 */
+interface StoragePath {
+  /** 目录根，SAF 树或 MediaStore 根 */
+  dir: string;
+  /** 目录内的相对路径，以 / 分隔 */
+  relativePath: string;
+}
 
 let tasks: DownloadTask[] | null = null;
 let loading: Promise<void> | null = null;
@@ -118,8 +140,74 @@ const ensureTasks = async (): Promise<DownloadTask[]> => {
   return tasks ?? [];
 };
 
-/** 判断文件是否存在 */
+/**
+ * 判断目录是否需要经原生存储插件读写
+ * @param dir - 目录值，可能是 SAF 树或 MediaStore 根
+ * @returns 是否为外部目录
+ */
+const isExternalDir = (dir: string): boolean => isTreeUri(dir) || isMediaStoreRoot(dir);
+
+/**
+ * 把外部目录内的条目编码成任务记录里的路径
+ * @param dir - 目录根，SAF 树或 MediaStore 根
+ * @param relativePath - 目录内的相对路径，以 / 分隔
+ * @returns 形如 `tree:content://…|歌手/歌名.mp3` 的编码路径
+ */
+const encodeStoragePath = (dir: string, relativePath: string): string =>
+  `${STORAGE_PATH_PREFIX}${dir}${STORAGE_PATH_SEPARATOR}${relativePath}`;
+
+/**
+ * 解析任务记录里的路径
+ *
+ * 只有带 `tree:` 前缀且目录确为外部根时才按条目解析，普通应用私有绝对路径返回 null
+ * @param path - 任务记录里的路径
+ * @returns 拆出的目录根与相对路径，普通路径为 null
+ */
+const decodeStoragePath = (path: string): StoragePath | null => {
+  if (!path.startsWith(STORAGE_PATH_PREFIX)) return null;
+  const body = path.slice(STORAGE_PATH_PREFIX.length);
+  const index = body.indexOf(STORAGE_PATH_SEPARATOR);
+  if (index <= 0) return null;
+  const dir = body.slice(0, index);
+  if (!isExternalDir(dir)) return null;
+  return { dir, relativePath: body.slice(index + 1) };
+};
+
+/**
+ * 取配置的下载目录
+ * @returns 配置值，未配置时为 null
+ */
+const configuredDownloadDir = (): string | null => {
+  const configured = getConfigValue("download.dir");
+  return typeof configured === "string" && configured.length > 0 ? configured : null;
+};
+
+/**
+ * 取当前下载目录
+ * @returns 配置的目录，未配置时为系统公共音乐目录
+ */
+const currentDownloadDir = (): string => configuredDownloadDir() ?? DEFAULT_DOWNLOAD_ROOT;
+
+/**
+ * 取下载的文件智能分类
+ * @returns 分类方案，非法值按不分文件夹处理
+ */
+const folderScheme = (): DownloadFolderScheme => {
+  const value = getConfigValue("system.download.folderScheme");
+  return value === "artist" || value === "artist-album" ? value : "none";
+};
+
+/**
+ * 判断记录里的文件是否还在
+ * @param path - 任务记录里的路径
+ * @returns 是否存在
+ */
 const fileExists = async (path: string): Promise<boolean> => {
+  const storage = decodeStoragePath(path);
+  if (storage) {
+    const entry = await resolveStorageEntry(storage.dir, storage.relativePath);
+    return entry !== null;
+  }
   try {
     const { exists } = await storePlugin.exists({ path });
     return exists;
@@ -128,13 +216,68 @@ const fileExists = async (path: string): Promise<boolean> => {
   }
 };
 
-/** 删除文件，失败忽略 */
+/**
+ * 删除记录里的文件，失败忽略
+ * @param path - 任务记录里的路径
+ */
 const removeFile = async (path: string): Promise<void> => {
+  const storage = decodeStoragePath(path);
   try {
-    await storePlugin.remove({ path });
+    if (storage) await removeStorageEntry(storage.dir, storage.relativePath);
+    else await storePlugin.remove({ path });
   } catch (error) {
     console.warn("[download] 删除文件失败", error);
   }
+};
+
+/**
+ * 取已落盘文件的可播放地址
+ * @param path - 任务记录里的路径
+ * @returns 可播放地址，文件缺失时为 null
+ */
+const fileUrl = async (path: string): Promise<string | null> => {
+  const storage = decodeStoragePath(path);
+  if (!storage) return (await fileExists(path)) ? renderablePath(path) : null;
+  const entry = await resolveStorageEntry(storage.dir, storage.relativePath);
+  return entry ? storageEntryUrl(entry.uri) : null;
+};
+
+/**
+ * 把任务记录里的路径换成可直接播放的地址
+ *
+ * 记录里的路径可能是 `tree:` 编码的外部目录条目，渲染层不能直接当文件路径用
+ * @param path - 任务记录里的路径
+ * @returns 可播放地址，文件缺失时为 null
+ */
+export const resolveDownloadPath = (path: string): Promise<string | null> => fileUrl(path);
+
+/**
+ * 取已落盘文件在系统应用里可打开的地址
+ *
+ * 外部目录条目没有本地文件路径，只有 content 地址；应用私有文件仍是真实路径
+ * @param path - 任务记录里的路径
+ * @returns 打开地址，文件缺失时为 null
+ */
+export const resolveDownloadTarget = async (path: string): Promise<string | null> => {
+  const storage = decodeStoragePath(path);
+  if (!storage) return (await fileExists(path)) ? path : null;
+  const entry = await resolveStorageEntry(storage.dir, storage.relativePath);
+  return entry?.uri ?? null;
+};
+
+/**
+ * 清洗下载路径里的单个片段
+ * @param name - 原始片段
+ * @returns 不含路径分隔符的片段，空串表示该段应被丢弃
+ */
+const sanitizeSegment = (name: string): string => {
+  /** 控制字符用码点构造，避免在正则字面量里写转义序列 */
+  const controlChars = new RegExp(`[${String.fromCharCode(0)}-${String.fromCharCode(31)}]`, "g");
+  return name
+    .replace(/[\\/:*?"<>|]/g, "_")
+    .replace(controlChars, "_")
+    .trim()
+    .slice(0, MAX_NAME_LENGTH);
 };
 
 /**
@@ -148,14 +291,7 @@ const safeFileName = (track: Track): string => {
     .filter(Boolean)
     .join(", ");
   const raw = artist ? `${artist} - ${track.title}` : track.title;
-  /** 控制字符用码点构造，避免在正则字面量里写转义序列 */
-  const controlChars = new RegExp(`[${String.fromCharCode(0)}-${String.fromCharCode(31)}]`, "g");
-  const cleaned = raw
-    .replace(/[\\/:*?"<>|]/g, "_")
-    .replace(controlChars, "_")
-    .trim()
-    .slice(0, MAX_NAME_LENGTH);
-  return cleaned || track.id;
+  return sanitizeSegment(raw) || track.id;
 };
 
 /** 从 URL 推断扩展名 */
@@ -175,17 +311,66 @@ const downloadFileName = (req: DownloadRequest): string => {
 };
 
 /**
+ * 拼出目标目录下的相对路径
+ *
+ * 智能分类生效时把歌手、专辑拼成子目录，文件名本身不再拆分
+ * @param req - 下载请求
+ * @returns 形如 `歌手/专辑/歌手 - 歌名.mp3` 的相对路径
+ */
+const downloadRelativePath = (req: DownloadRequest): string => {
+  const scheme = folderScheme();
+  if (scheme === "none") return downloadFileName(req);
+  const artist = req.track.artists.map((item) => item.name).join(", ");
+  const album = req.track.album?.name ?? "";
+  const segments = (scheme === "artist" ? [artist] : [artist, album])
+    .map(sanitizeSegment)
+    .filter(Boolean);
+  return [...segments, downloadFileName(req)].join("/");
+};
+
+/**
+ * 把文件名换成同名歌词文件
+ * @param path - 音频文件路径
+ * @returns 同一位置下的 .lrc 路径
+ */
+const lyricPath = (path: string): string => path.replace(/\.[^./]+$/, ".lrc");
+
+/**
  * 在同目录写出同名歌词文件
- * @param audioPath - 音频文件路径
+ * @param audioPath - 任务记录里的音频路径
  * @param lyrics - 歌词文本
  */
 const writeLyricFile = async (audioPath: string, lyrics: string): Promise<void> => {
-  const lrcPath = audioPath.replace(/\.[^./]+$/, ".lrc");
+  const storage = decodeStoragePath(audioPath);
   try {
-    await storePlugin.writeText({ path: lrcPath, text: lyrics });
+    if (storage) {
+      await writeStorageText(storage.dir, lyricPath(storage.relativePath), lyrics);
+      return;
+    }
+    await storePlugin.writeText({ path: lyricPath(audioPath), text: lyrics });
   } catch (error) {
     console.warn("[download] 歌词写入失败", error);
   }
+};
+
+/**
+ * 把临时文件落到目标目录
+ *
+ * 原生 HTTP 插件只会写应用私有目录，SAF 树与 MediaStore 根必须先复制再删掉临时文件
+ * @param dir - 目标目录
+ * @param relativePath - 目标目录内的相对路径
+ * @param stagedPath - 临时文件路径
+ * @returns 任务记录里保存的路径
+ */
+const commitDownload = async (
+  dir: string,
+  relativePath: string,
+  stagedPath: string,
+): Promise<string> => {
+  if (!isExternalDir(dir)) return stagedPath;
+  await copyFileToStorage(dir, relativePath, stagedPath);
+  await removeFile(stagedPath);
+  return encodeStoragePath(dir, relativePath);
 };
 
 /**
@@ -218,7 +403,14 @@ const runRequest = async (req: DownloadRequest, record: DownloadTask): Promise<v
   const downloading: DownloadTask = { ...record, status: "downloading" };
   replaceTask(downloading);
   emitProgress({ taskId: req.taskId, received: 0, total: downloading.total });
+  const dir = currentDownloadDir();
+  let errorCode: ErrorCode = ErrorCode.NETWORK_ERROR;
   try {
+    // 旧系统写公共音乐目录要先拿到存储权限，拿不到时给出可读的失败原因
+    if (isMediaStoreRoot(dir) && !(await ensureStorageAccess())) {
+      errorCode = ErrorCode.PERMISSION_DENIED;
+      throw new Error("DOWNLOAD_NO_STORAGE_ACCESS");
+    }
     const response = await httpPlugin.request({
       url: req.url,
       saveTo: { filename: downloadFileName(req) },
@@ -229,14 +421,15 @@ const runRequest = async (req: DownloadRequest, record: DownloadTask): Promise<v
       return;
     }
     if (!response.savedPath) throw new Error("DOWNLOAD_SAVE_FAILED");
+    const filePath = await commitDownload(dir, downloadRelativePath(req), response.savedPath);
     if (req.tagOptions.writeLrc && req.lyricText) {
-      await writeLyricFile(response.savedPath, req.lyricText);
+      await writeLyricFile(filePath, req.lyricText);
     }
     const finished: DownloadTask = {
       ...downloading,
       status: "done",
       received: downloading.total,
-      filePath: response.savedPath,
+      filePath,
       finishedAt: Date.now(),
     };
     replaceTask(finished);
@@ -246,7 +439,7 @@ const runRequest = async (req: DownloadRequest, record: DownloadTask): Promise<v
     const failed: DownloadTask = {
       ...downloading,
       status: canceled.has(req.taskId) ? "canceled" : "failed",
-      errorCode: canceled.has(req.taskId) ? undefined : ErrorCode.NETWORK_ERROR,
+      errorCode: canceled.has(req.taskId) ? undefined : errorCode,
       finishedAt: Date.now(),
     };
     canceled.delete(req.taskId);
@@ -376,17 +569,23 @@ export const createDownloadApi = (): DownloadApi => ({
     for (const task of tasks ?? []) {
       if (task.status !== "done" || !task.filePath) continue;
       if (identityKey(task.track) !== key) continue;
-      if (await fileExists(task.filePath)) return renderablePath(task.filePath);
+      const url = await fileUrl(task.filePath);
+      if (url) return url;
     }
     return null;
   },
-  pickDir: async (): Promise<{ ok: boolean; dir: string; reason?: "canceled" }> => ({
-    ok: false,
-    dir: await downloadsDirectory(),
-    reason: "canceled",
-  }),
-  getDir: async (): Promise<string> => downloadsDirectory(),
-  resetDir: async (): Promise<string> => downloadsDirectory(),
+  pickDir: async (): Promise<{ ok: boolean; dir: string; reason?: "canceled" }> => {
+    const current = currentDownloadDir();
+    const picked = await pickStorageDirectory();
+    if (picked.canceled || !picked.dir) return { ok: false, dir: current, reason: "canceled" };
+    setConfigValue("download.dir", picked.dir);
+    return { ok: true, dir: picked.dir };
+  },
+  getDir: async (): Promise<string> => currentDownloadDir(),
+  resetDir: async (): Promise<string> => {
+    setConfigValue("download.dir", null);
+    return currentDownloadDir();
+  },
   submitResolution: async (taskId: string, res: DownloadResolution): Promise<void> => {
     const request = awaitingResolution.get(taskId);
     if (!request) return;

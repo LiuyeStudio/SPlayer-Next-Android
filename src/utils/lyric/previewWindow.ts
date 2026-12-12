@@ -28,6 +28,7 @@ const textOf = (line: LyricLine | null): string =>
  *
  * 等待段是上一句唱完到下一句开口之间的空档。没有空白行做标记时，短于阈值的空档只是换句停顿，
  * 不能出等待点；时间还在上一句的演唱区间内时也不能出，否则歌词没唱完就提前跳到了点
+ * 首句开口之前的前奏没有上一句可比较，整段时间都算等待段
  * @param lines - 已剔除空白行的歌词行
  * @param blankGaps - 与歌词行同下标，标记该行之后是否夹着空白行
  * @param index - 当前行索引，早于首句时为 -1
@@ -40,7 +41,9 @@ const isInInterludeGap = (
   index: number,
   position: number,
 ): boolean => {
-  if (index < 0 || index >= lines.length - 1) return false;
+  // 首句之前的前奏同样属于等待段，整段前奏都出等待点
+  if (index < 0) return lines.length > 0 && position < lines[0].startTime;
+  if (index >= lines.length - 1) return false;
 
   const current = lines[index];
   const next = lines[index + 1];

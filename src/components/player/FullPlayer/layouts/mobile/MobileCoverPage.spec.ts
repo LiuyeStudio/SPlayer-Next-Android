@@ -155,12 +155,12 @@ describe("手机播放页自动居中封面", () => {
 /**
  * 取歌词区三行文本
  * @param wrapper - 已挂载的封面页
- * @returns 按显示顺序排列的行文本，等待点为三个点
+ * @returns 按显示顺序排列的行文本，等待点行返回它对外声明的等待文本
  */
 const lyricTexts = (wrapper: VueWrapper): string[] =>
   lyricBox(wrapper)
     .findAll("span")
-    .map((span) => span.text());
+    .map((span) => span.attributes("aria-label") ?? span.text());
 
 describe("手机播放页歌词预览的间奏等待点", () => {
   beforeEach(() => {
@@ -219,6 +219,47 @@ describe("手机播放页歌词预览的间奏等待点", () => {
       await flushPromises();
 
       expect(lyricTexts(wrapper)).toEqual(["", "上一句", "下一句"]);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it("首句开口之前的前奏同样渲染等待点", async () => {
+    const wrapper = mountPage();
+    try {
+      useMediaStore().setLyric(
+        { source: "embedded", format: "lrc" },
+        { content: "[00:12.00]第一句\n[00:20.00]第二句" },
+      );
+      await flushPromises();
+
+      useStatusStore().position = 3000;
+      await flushPromises();
+
+      expect(lyricTexts(wrapper)).toEqual(["", INTERLUDE_TEXT, "第一句"]);
+      expect(lyricBox(wrapper).findAll("i.s-wait-dot")).toHaveLength(3);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it("等待点用圆形的点元素渲染，尺寸随字号放大", async () => {
+    const wrapper = mountPage();
+    try {
+      useMediaStore().setLyric(
+        { source: "embedded", format: "lrc" },
+        { content: "[00:10.00]<00:10.00>上一句<00:12.00>\n[00:20.00]下一句" },
+      );
+      await flushPromises();
+
+      useStatusStore().position = 15000;
+      await flushPromises();
+
+      const dots = lyricBox(wrapper).findAll("i.s-wait-dot");
+      expect(dots).toHaveLength(3);
+      const width = Number.parseFloat((dots[0].element as HTMLElement).style.width);
+      expect(width).toBeGreaterThanOrEqual(8);
+      expect(dots[0].classes()).toContain("rounded-full");
     } finally {
       wrapper.unmount();
     }

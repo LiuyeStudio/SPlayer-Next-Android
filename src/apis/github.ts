@@ -15,7 +15,7 @@ export interface Contributor {
 }
 
 /* 仓库标识：贡献者取自当前发布的 Android 仓库 */
-const repoSlug = "LiuyeStudio/SPlayer-Next-Android";
+const repoSlug = "LiuyeStudio/SPlayer-Next-Mobile";
 
 /** 检查更新的超时时间，移动网络下 GitHub 可能长时间不响应 */
 const CONNECT_TIMEOUT_MS = 8000;

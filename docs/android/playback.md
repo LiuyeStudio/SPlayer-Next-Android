@@ -243,7 +243,7 @@ Media3 的 `MediaSessionService` 只对带 `SERVICE_INTERFACE` action 的 intent
 ## 验证
 
 ```bash
-cd 'D:\Project\App\SPlayer-Next-android'
+cd 'D:\Project\App\SPlayer-Next-Mobile'
 corepack pnpm typecheck:web > typecheck-playback.log 2>&1; "exit=$LASTEXITCODE"
 ```
 

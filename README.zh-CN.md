@@ -6,9 +6,9 @@
 
 <p>一个以歌词为核心的安卓音乐播放器</p>
 
-[![Release](https://img.shields.io/github/v/release/LiuyeStudio/SPlayer-Next-Android)](https://github.com/LiuyeStudio/SPlayer-Next-Android/releases)
-[![License](https://img.shields.io/github/license/LiuyeStudio/SPlayer-Next-Android)](https://github.com/LiuyeStudio/SPlayer-Next-Android/blob/main/LICENSE)
-[![Stars](https://img.shields.io/github/stars/LiuyeStudio/SPlayer-Next-Android)](https://github.com/LiuyeStudio/SPlayer-Next-Android/stargazers)
+[![Release](https://img.shields.io/github/v/release/LiuyeStudio/SPlayer-Next-Mobile)](https://github.com/LiuyeStudio/SPlayer-Next-Mobile/releases)
+[![License](https://img.shields.io/github/license/LiuyeStudio/SPlayer-Next-Mobile)](https://github.com/LiuyeStudio/SPlayer-Next-Mobile/blob/main/LICENSE)
+[![Stars](https://img.shields.io/github/stars/LiuyeStudio/SPlayer-Next-Mobile)](https://github.com/LiuyeStudio/SPlayer-Next-Mobile/stargazers)
 
 [English](./README.md) | **简体中文**
 
@@ -63,6 +63,38 @@
 - 在线音源与脚本插件机制
 - 更新检查、外链跳转、可选音质的下载
 
+## 插件
+
+在线音源与控制类扩展都是用户自己安装的 JavaScript 插件，脚本格式与桌面版一致，并且兼容
+**LX Music 音源脚本**——现成的 LX 脚本不用改就能跑。
+
+- **音源插件**：通过 `splayer.register({ sources })` 或 LX 接口声明音源，响应搜索、取址、
+  歌词与封面请求
+- **控制类插件**：注册事件、控制项、设置与菜单，并在设置里获得独立页面
+
+安装方式有三种：导入本地 `.js` 文件、粘贴 URL、或在设置 → 插件里的内置市场中挑选。
+
+脚本运行在 Web Worker 沙箱中，不进入页面、也不进入原生代码。沙箱只注入 `splayer`、`lx`、
+`Buffer` 与 `console`：
+
+- 网络请求只能走 `splayer.request` / `lx.request`，复用应用的 HTTP 栈与 Cookie，受权限与超时约束
+- `crypto` / `zlib` / `buffer` 是纯 JS 实现，需要 md5 / sha / AES / RSA / inflate 的脚本无需 Node
+- 权限 `network` / `control` / `ui` / `library` / `api` 按插件授予，可在插件详情页关闭
+
+桌面端由主进程完成的能力在安卓上存在差异：
+
+| 能力                                             | 安卓端                          |
+| ------------------------------------------------ | ------------------------------- |
+| `require()` / Node 内置模块（`fs`、`process`）   | 不可用                          |
+| `splayer.music.searchOnline`、`splayer.api.call` | 不支持，需脚本自行发请求        |
+| `arraybuffer` 响应                               | 降级为 UTF-8 文本字节           |
+| AES 模式                                         | 仅 CBC / ECB（128 / 192 / 256） |
+| RSA                                              | 仅 PKCS#1 v1.5 公钥加密         |
+| `splayer.notify`                                 | 降级为应用内 toast              |
+
+播放事件（`trackChange` / `lineChange` / `positionSync`）目前只登记、不下发。完整的兼容性对照
+见 [docs/android/plugins.md](docs/android/plugins.md)。
+
 ## 系统要求
 
 - Android 8.0（API 26）及以上
@@ -72,7 +104,7 @@
 
 ## 安装
 
-从 [Releases](https://github.com/LiuyeStudio/SPlayer-Next-Android/releases) 下载与设备架构匹配的 APK 安装。APK 使用项目发布密钥签名，侧载需要允许「安装未知来源应用」。
+从 [Releases](https://github.com/LiuyeStudio/SPlayer-Next-Mobile/releases) 下载与设备架构匹配的 APK 安装。APK 使用项目发布密钥签名，侧载需要允许「安装未知来源应用」。
 
 | 安装包                               | 适用架构                           |
 | ------------------------------------ | ---------------------------------- |
@@ -130,7 +162,8 @@ tools/probe/             本地真机排查脚本（不属于应用本体）
 安卓相关的设计说明在 [docs/android](docs/android)，建议从
 [architecture.md](docs/android/architecture.md) 开始，再看
 [playback.md](docs/android/playback.md)、[library.md](docs/android/library.md)、
-[streaming.md](docs/android/streaming.md)、[player-ui.md](docs/android/player-ui.md)。
+[streaming.md](docs/android/streaming.md)、[player-ui.md](docs/android/player-ui.md)，插件运行时见
+[plugins.md](docs/android/plugins.md)。
 
 ## 参与开发
 

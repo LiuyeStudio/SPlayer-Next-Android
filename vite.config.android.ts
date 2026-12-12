@@ -15,9 +15,9 @@ import pkg from "./package.json" with { type: "json" };
 const BASE = "./";
 
 /** Android 版本的源仓库，桌面版仍指向上游桌面仓库 */
-const ANDROID_REPO_URL = "https://github.com/LiuyeStudio/SPlayer-Next-Android";
+const ANDROID_REPO_URL = "https://github.com/LiuyeStudio/SPlayer-Next-Mobile";
 /** Android 版本的仓库展示名 */
-const ANDROID_REPO_NAME = "SPlayer-Next-Android";
+const ANDROID_REPO_NAME = "SPlayer-Next-Mobile";
 
 /**
  * 执行 git 命令读取构建信息

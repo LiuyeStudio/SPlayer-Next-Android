@@ -6,9 +6,9 @@
 
 <p>A music player for Android built around lyrics.</p>
 
-[![Release](https://img.shields.io/github/v/release/LiuyeStudio/SPlayer-Next-Android)](https://github.com/LiuyeStudio/SPlayer-Next-Android/releases)
-[![License](https://img.shields.io/github/license/LiuyeStudio/SPlayer-Next-Android)](https://github.com/LiuyeStudio/SPlayer-Next-Android/blob/main/LICENSE)
-[![Stars](https://img.shields.io/github/stars/LiuyeStudio/SPlayer-Next-Android)](https://github.com/LiuyeStudio/SPlayer-Next-Android/stargazers)
+[![Release](https://img.shields.io/github/v/release/LiuyeStudio/SPlayer-Next-Mobile)](https://github.com/LiuyeStudio/SPlayer-Next-Mobile/releases)
+[![License](https://img.shields.io/github/license/LiuyeStudio/SPlayer-Next-Mobile)](https://github.com/LiuyeStudio/SPlayer-Next-Mobile/blob/main/LICENSE)
+[![Stars](https://img.shields.io/github/stars/LiuyeStudio/SPlayer-Next-Mobile)](https://github.com/LiuyeStudio/SPlayer-Next-Mobile/stargazers)
 
 **English** | [简体中文](./README.zh-CN.md)
 
@@ -64,6 +64,43 @@
 - Plugin system for online sources and scripts
 - Toast/update-check, external links, downloads with quality selection
 
+## Plugins
+
+Online sources and control extensions are user-installable JavaScript plugins. The script format
+is the same as on the desktop build, including **LX Music source scripts** — existing LX scripts
+run here without modification.
+
+- **Source plugins** declare one or more music sources (via `splayer.register({ sources })` or the
+  LX API) and answer search, stream URL, lyric and cover requests
+- **Control plugins** register events, controls, settings and menus, and get a page in Settings
+
+Three ways to install: import a local `.js` file, paste a URL, or browse the built-in plugin market
+under Settings → Plugins.
+
+Scripts run in a Web Worker sandbox — never in the page and never in native code. The sandbox
+exposes `splayer`, `lx`, `Buffer` and `console`, and nothing else:
+
+- Network access only through `splayer.request` / `lx.request`, which reuses the app's HTTP stack
+  and cookies and is subject to permission checks and timeouts
+- `crypto` / `zlib` / `buffer` are pure-JS implementations, so plugins that need md5 / sha / AES /
+  RSA / inflate work without Node
+- Permissions `network` / `control` / `ui` / `library` / `api` are granted per plugin and can be
+  revoked on the plugin detail page
+
+Android differs from the desktop build where the desktop main process was doing the work:
+
+| Capability                                       | Android                                |
+| ------------------------------------------------ | -------------------------------------- |
+| `require()` / Node built-ins (`fs`, `process`)   | Not available                          |
+| `splayer.music.searchOnline`, `splayer.api.call` | Unsupported — request the API yourself |
+| `arraybuffer` responses                          | Degraded to UTF-8 text bytes           |
+| AES modes                                        | CBC / ECB only (128 / 192 / 256)       |
+| RSA                                              | PKCS#1 v1.5 public-key encryption only |
+| `splayer.notify`                                 | Falls back to an in-app toast          |
+
+Playback events (`trackChange` / `lineChange` / `positionSync`) are registered but not dispatched
+yet. The full compatibility matrix lives in [docs/android/plugins.md](docs/android/plugins.md).
+
 ## Requirements
 
 - Android 8.0 (API 26) or newer
@@ -73,7 +110,7 @@
 
 ## Install
 
-Download the APK matching your device architecture from [Releases](https://github.com/LiuyeStudio/SPlayer-Next-Android/releases) and install it. Packages are signed with the project release key; sideloading requires allowing installs from unknown sources.
+Download the APK matching your device architecture from [Releases](https://github.com/LiuyeStudio/SPlayer-Next-Mobile/releases) and install it. Packages are signed with the project release key; sideloading requires allowing installs from unknown sources.
 
 | Package                              | Architecture                         |
 | ------------------------------------ | ------------------------------------ |
@@ -132,7 +169,8 @@ adapters and Capacitor plugins, so shared services stay platform-agnostic.
 Android-specific design notes live in [docs/android](docs/android) — start with
 [architecture.md](docs/android/architecture.md), then [playback.md](docs/android/playback.md),
 [library.md](docs/android/library.md), [streaming.md](docs/android/streaming.md) and
-[player-ui.md](docs/android/player-ui.md).
+[player-ui.md](docs/android/player-ui.md), then the plugin runtime in
+[plugins.md](docs/android/plugins.md).
 
 ## Contributing
 

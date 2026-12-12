@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { getLatestRelease } from "./github";
 
-const REPO = "https://github.com/LiuyeStudio/SPlayer-Next-Android";
+const REPO = "https://github.com/LiuyeStudio/SPlayer-Next-Mobile";
 
 const reply = (status: number, body: unknown): Response =>
   ({
@@ -23,7 +23,7 @@ describe("getLatestRelease", () => {
     await expect(getLatestRelease(REPO)).resolves.toEqual({ version: "1.3.0", url: "u" });
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(String(fetchMock.mock.calls[0][0])).toBe(
-      "https://api.github.com/repos/LiuyeStudio/SPlayer-Next-Android/releases/latest",
+      "https://api.github.com/repos/LiuyeStudio/SPlayer-Next-Mobile/releases/latest",
     );
   });
 

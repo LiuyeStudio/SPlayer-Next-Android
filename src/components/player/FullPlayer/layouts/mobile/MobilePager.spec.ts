@@ -23,11 +23,12 @@ const makePointerEvent = (type: string, x: number, y: number): PointerEvent =>
 /**
  * 挂载分页容器并返回轨道元素
  * @param index - 初始分页下标
+ * @param extraProps - 额外属性，例如锁定翻页
  * @returns 组件包装器与承载 translateX 的轨道元素
  */
-const mountPager = (index: number) => {
+const mountPager = (index: number, extraProps: Record<string, unknown> = {}) => {
   const wrapper = mount(MobilePager, {
-    props: { index },
+    props: { index, ...extraProps },
     slots: {
       cover: "<div class='cover-page'>封面</div>",
       lyric: "<div class='lyric-page'>歌词</div>",
@@ -100,6 +101,24 @@ describe("手机播放页分页手势", () => {
       await flushPromises();
       expect(wrapper.emitted("update:index")?.[0]).toEqual([0]);
       expect(trackStyle(track)).toContain("+ 0px");
+      expect(trackStyle(track)).not.toContain("none");
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it("歌词区收起后锁定翻页，横滑也不切页", async () => {
+    vi.spyOn(Element.prototype, "setPointerCapture").mockImplementation(() => undefined);
+    const { wrapper, track } = mountPager(0, { canFlip: false });
+    try {
+      const page = wrapper.get(".cover-page").element;
+      page.dispatchEvent(makePointerEvent("pointerdown", 100, 100));
+      page.dispatchEvent(makePointerEvent("pointermove", 20, 100));
+      page.dispatchEvent(makePointerEvent("pointermove", -60, 100));
+      expect(trackStyle(track)).toContain("+ 0px");
+      page.dispatchEvent(makePointerEvent("pointerup", -60, 100));
+      await flushPromises();
+      expect(wrapper.emitted("update:index")).toBeUndefined();
       expect(trackStyle(track)).not.toContain("none");
     } finally {
       wrapper.unmount();

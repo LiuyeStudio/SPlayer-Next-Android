@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import type { DropdownMenuItem } from "@/components/ui/SDropdownMenu.vue";
 import { useStatusStore } from "@/stores/status";
+import { useMediaStore } from "@/stores/media";
+import { useSettingsStore } from "@/stores/settings";
 import { setPlayerExpanded } from "@/services/playerTransition";
 import { useSettingsDialog } from "@/settings/useSettingsDialog";
+import { shouldCenterCover } from "@/utils/coverCentering";
 import PlayerTopBar from "../../shared/PlayerTopBar.vue";
 import QueuePanel from "../../shared/QueuePanel.vue";
 import MobilePager from "./MobilePager.vue";
@@ -10,6 +13,8 @@ import MobileCoverPage from "./MobileCoverPage.vue";
 import MobileLyricPage from "./MobileLyricPage.vue";
 
 const status = useStatusStore();
+const media = useMediaStore();
+const settings = useSettingsStore();
 const settingsDialog = useSettingsDialog();
 const { t } = useI18n();
 
@@ -29,6 +34,21 @@ const onMoreSettingsSelect = (key: string): void => {
 
 /** 当前页索引，0 为封面页；向左滑动即切到右侧的歌词页 */
 const index = ref(0);
+
+/** 歌词页是否可用：封面已居中收起歌词区时不再翻到空掉的歌词页 */
+const lyricPageAvailable = computed(
+  () =>
+    !shouldCenterCover(
+      settings.player.autoCenterCover,
+      media.parsedLyric.length > 0,
+      media.lyricLoading,
+    ),
+);
+
+/** 歌词区收起时回到封面页，避免停在已经空掉的歌词页上 */
+watch(lyricPageAvailable, (available) => {
+  if (!available) index.value = 0;
+});
 
 /** 顶栏左侧按钮跟随当前页：歌词页退回封面页，封面页收起全屏 */
 const onTopLeft = (): void => {
@@ -80,7 +100,7 @@ const onTopLeft = (): void => {
     </PlayerTopBar>
 
     <div class="relative min-h-0 flex-1">
-      <MobilePager v-model:index="index">
+      <MobilePager v-model:index="index" :can-flip="lyricPageAvailable">
         <template #cover>
           <MobileCoverPage @open-lyric="index = 1" />
         </template>

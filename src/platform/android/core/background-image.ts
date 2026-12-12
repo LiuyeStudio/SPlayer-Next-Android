@@ -1,5 +1,6 @@
 import { putAsset, clearAssets } from "./asset-db";
 import { pickFile } from "./file-transfer";
+import type { AndroidSystemApi } from "./system-api";
 
 /** 背景图长边上限，兼顾清晰度与 localStorage 配额 */
 const MAX_EDGE = 2048;
@@ -7,6 +8,23 @@ const MAX_EDGE = 2048;
 const JPEG_QUALITY = 0.85;
 /** IndexedDB 中的资源键 */
 const ASSET_KEY = "background";
+
+/**
+ * 取背景图来源文件
+ *
+ * WebView 的 `<input type="file">` 在安卓上拉起的是文件管理器，用户看到的是「文件」而不是相册，
+ * 所以优先走原生照片选择器；Web 预览的 `window.api` 来自桌面构建、没有该方法，回落到文件选择器
+ * @returns 选中的图片，取消时为 null
+ */
+const pickImageFile = async (): Promise<File | null> => {
+  const system: Partial<AndroidSystemApi> = window.api.system;
+  if (!system.pickImage) return pickFile("image/*");
+  const picked = await system.pickImage();
+  if (!picked) return null;
+  const binary = atob(picked.base64);
+  const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+  return new File([bytes], "background-image", { type: picked.mimeType });
+};
 
 /**
  * 选择背景图并压缩为 data URL
@@ -17,7 +35,7 @@ const ASSET_KEY = "background";
  * @returns 可直接用于 `<img src>` 或 CSS background 的地址，取消时为 null
  */
 export const pickBackgroundImage = async (): Promise<string | null> => {
-  const file = await pickFile("image/*");
+  const file = await pickImageFile();
   if (!file) return null;
   try {
     const bitmap = await createImageBitmap(file);

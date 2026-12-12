@@ -40,7 +40,7 @@ export interface NativeOverlayStyle {
   wordByWord: boolean;
   /** 换句是否做滚动过渡，关闭后直接跳变 */
   animation: boolean;
-  /** 是否锁定，锁定后点击穿透 */
+  /** 是否锁定，锁定时位置固定、控制条收起，长按歌词本体切换 */
   locked: boolean;
   /** 控制条锁定按钮文案 */
   labelLock: string;

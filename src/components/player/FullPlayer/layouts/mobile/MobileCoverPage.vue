@@ -5,11 +5,16 @@ import { useMediaStore } from "@/stores/media";
 import { useStatusStore } from "@/stores/status";
 import { useSettingsStore } from "@/stores/settings";
 import { getValidArtists } from "@shared/utils/track";
+import { shouldCenterCover } from "@/utils/coverCentering";
 import { getQualityLabel } from "@/utils/quality";
 import { navigateToArtist } from "@/utils/navigate";
 import { setPlayerExpanded } from "@/services/playerTransition";
 import { resolvePreviewFontSize } from "@/utils/lyric/fontSize";
-import { buildPreviewWindow, fitPreviewRows } from "@/utils/lyric/previewWindow";
+import {
+  buildPreviewWindow,
+  buildWaitingWindow,
+  fitPreviewRows,
+} from "@/utils/lyric/previewWindow";
 import PlayerCover from "../../shared/PlayerCover.vue";
 
 const emit = defineEmits<{
@@ -107,7 +112,18 @@ const currentIndex = computed(() =>
 );
 
 const hasLyric = computed(() => media.parsedLyric.length > 0);
-const hintText = computed(() => (media.lyricLoading ? "歌词加载中" : "暂无歌词"));
+/** 等待歌词时的占位文案，加载中与确实没有歌词两种状态各取一句 */
+const hintText = computed(() =>
+  media.lyricLoading ? t("player.lyricPlaceholder.loading") : t("player.lyricPlaceholder.empty"),
+);
+
+/**
+ * 自动居中：确定没有歌词时把封面居中并收起歌词区
+ * 歌词加载期间不作判定，否则歌词回来会先居中再跳回去，切歌瞬间也会闪一下
+ */
+const coverCentered = computed(() =>
+  shouldCenterCover(settings.player.autoCenterCover, hasLyric.value, media.lyricLoading),
+);
 
 /** 预览窗口固定三行，当前行居中，上下两行做模糊淡化 */
 const LYRIC_WINDOW_SIZE = 3;
@@ -119,9 +135,50 @@ const lyricLineHeight = computed(() => Math.round(lyricFontSize.value * 1.55));
 /** 窗口高度恒为三行，当前行折行时靠少显示一句相邻歌词保持总行数不变 */
 const lyricWindowHeight = computed(() => lyricLineHeight.value * LYRIC_WINDOW_SIZE);
 
-/** 预览窗口：以当前行为中心取三行，不足时补空行保持高度稳定，间奏行显示等待点 */
+/** 竖屏内容区：居中时整列垂直居中，否则自上而下排布 */
+const contentClass = computed(() => {
+  if (isLandscape.value) return "flex-row items-center gap-4 px-4";
+  return coverCentered.value ? "flex-col justify-center" : "flex-col";
+});
+
+/** 封面块：居中时贴住信息区，不再靠顶部留白把封面顶到上方 */
+const coverClass = computed(() => {
+  if (isLandscape.value) return "";
+  return coverCentered.value ? "px-5" : "mt-4 px-5";
+});
+
+/** 信息块：居中时不再撑满剩余高度，把垂直居中交给内容区 */
+const infoClass = computed(() => {
+  if (isLandscape.value) return "flex-1 gap-2 py-2 pb-[calc(var(--safe-bottom)+0.5rem)]";
+  const base = "gap-4 px-5 pb-[calc(var(--safe-bottom)+0.875rem)]";
+  return coverCentered.value ? `${base} pt-6` : `${base} pt-7 flex-1 justify-between`;
+});
+
+/** 标题与歌词预览之间的间距，收起时一起去掉，免得留下空位 */
+const stackClass = computed(() => {
+  if (isLandscape.value) return "flex flex-col gap-2";
+  return coverCentered.value ? "flex flex-col" : "flex flex-col gap-4";
+});
+
+/**
+ * 歌词预览的高度与透明度，收起时压到 0 并淡出
+ *
+ * 用高度过渡而不是 v-if，封面才能平滑移到居中位，不会一帧跳变
+ */
+const lyricBoxStyle = computed(() => ({
+  height: coverCentered.value ? "0px" : `${lyricWindowHeight.value}px`,
+  marginTop: coverCentered.value ? "0px" : "0.25rem",
+  opacity: coverCentered.value ? 0 : 1,
+}));
+
+/**
+ * 预览窗口：以当前行为中心取三行，不足时补空行保持高度稳定，间奏行显示等待点
+ * 还没有歌词时整窗换成等待窗口，占位文案落在当前行，与正常歌词共用同一套三行版式
+ */
 const windowLines = computed(() =>
-  buildPreviewWindow(media.parsedLyric, currentIndex.value, LYRIC_WINDOW_SIZE),
+  hasLyric.value
+    ? buildPreviewWindow(media.parsedLyric, currentIndex.value, LYRIC_WINDOW_SIZE)
+    : buildWaitingWindow(hintText.value, LYRIC_WINDOW_SIZE),
 );
 
 /** 当前行元素，用于测量它是否折成了两行 */
@@ -170,14 +227,8 @@ watch(
 <template>
   <div class="flex h-full flex-col text-cover">
     <div class="shrink-0" :style="{ height: TOP_INSET }" />
-    <div
-      class="flex min-h-0 flex-1"
-      :class="isLandscape ? 'flex-row items-center gap-4 px-4' : 'flex-col'"
-    >
-      <div
-        class="flex shrink-0 items-center justify-center"
-        :class="isLandscape ? '' : 'mt-4 px-5'"
-      >
+    <div class="flex min-h-0 flex-1" :class="contentClass">
+      <div class="flex shrink-0 items-center justify-center" :class="coverClass">
         <div
           class="overflow-hidden rounded-2xl shadow-[0_16px_40px_-16px_rgba(0,0,0,0.55)]"
           :style="{ width: coverSize, height: coverSize }"
@@ -186,15 +237,8 @@ watch(
         </div>
       </div>
 
-      <div
-        class="flex min-h-0 min-w-0 flex-1 flex-col justify-between"
-        :class="
-          isLandscape
-            ? 'gap-2 py-2 pb-[calc(var(--safe-bottom)+0.5rem)]'
-            : 'gap-4 px-5 pt-7 pb-[calc(var(--safe-bottom)+0.875rem)]'
-        "
-      >
-        <div :class="isLandscape ? 'flex flex-col gap-2' : 'flex flex-col gap-4'">
+      <div class="flex min-h-0 min-w-0 flex-col" :class="infoClass">
+        <div :class="stackClass">
           <div class="flex min-w-0 flex-col items-center gap-2">
             <SMarquee
               fit
@@ -237,46 +281,40 @@ watch(
           <button
             ref="lyricBox"
             type="button"
-            class="relative mt-1 flex w-full shrink-0 flex-col items-center justify-center overflow-hidden text-center"
-            :style="{ height: `${lyricWindowHeight}px` }"
+            class="relative flex w-full shrink-0 flex-col items-center justify-center overflow-hidden text-center [transition:height_300ms_ease-out,opacity_250ms_ease-out,margin-top_300ms_ease-out]"
+            :class="coverCentered ? 'pointer-events-none' : ''"
+            :style="lyricBoxStyle"
+            :aria-hidden="coverCentered"
+            :tabindex="coverCentered ? -1 : 0"
             @click="emit('open-lyric')"
           >
-            <template v-if="hasLyric">
-              <div
-                :key="`lyric-roll-${currentIndex}`"
-                class="s-lyric-roll flex w-full min-w-0 flex-col items-center"
-              >
-                <span
-                  v-for="line in renderedLines"
-                  :key="line.key"
-                  :ref="(el) => bindCurrentLine(el as Element | null, line.isCurrent)"
-                  class="w-full min-w-0 max-w-full bg-clip-text text-transparent"
-                  :class="[
-                    line.isCurrent
-                      ? 'line-clamp-2 whitespace-pre-wrap break-words font-semibold'
-                      : 'block truncate',
-                    line.isEdge ? 'opacity-45 blur-[2px]' : '',
-                  ]"
-                  :style="{
-                    minHeight: `${lyricLineHeight}px`,
-                    lineHeight: `${lyricLineHeight}px`,
-                    fontSize: `${line.isCurrent ? lyricFontSize : lyricFontSize - 1}px`,
-                    backgroundImage: line.isCurrent
-                      ? LYRIC_GRADIENT_PRIMARY
-                      : LYRIC_GRADIENT_SECONDARY,
-                  }"
-                >
-                  {{ line.text }}
-                </span>
-              </div>
-            </template>
-            <span
-              v-else
-              class="bg-clip-text text-sm leading-5 text-transparent"
-              :style="{ backgroundImage: LYRIC_GRADIENT_SECONDARY }"
+            <div
+              :key="`lyric-roll-${currentIndex}`"
+              class="s-lyric-roll flex w-full min-w-0 flex-col items-center"
             >
-              {{ hintText }}
-            </span>
+              <span
+                v-for="line in renderedLines"
+                :key="line.key"
+                :ref="(el) => bindCurrentLine(el as Element | null, line.isCurrent)"
+                class="w-full min-w-0 max-w-full bg-clip-text text-transparent"
+                :class="[
+                  line.isCurrent
+                    ? 'line-clamp-2 whitespace-pre-wrap break-words font-semibold'
+                    : 'block truncate',
+                  line.isEdge ? 'opacity-45 blur-[2px]' : '',
+                ]"
+                :style="{
+                  minHeight: `${lyricLineHeight}px`,
+                  lineHeight: `${lyricLineHeight}px`,
+                  fontSize: `${line.isCurrent ? lyricFontSize : lyricFontSize - 1}px`,
+                  backgroundImage: line.isCurrent
+                    ? LYRIC_GRADIENT_PRIMARY
+                    : LYRIC_GRADIENT_SECONDARY,
+                }"
+              >
+                {{ line.text }}
+              </span>
+            </div>
           </button>
         </div>
       </div>

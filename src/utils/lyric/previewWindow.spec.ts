@@ -2,7 +2,7 @@
 import type { LyricLine } from "lyric-kit";
 
 import { INTERLUDE_TEXT } from "./interlude";
-import { buildPreviewWindow, fitPreviewRows } from "./previewWindow";
+import { buildPreviewWindow, buildWaitingWindow, fitPreviewRows } from "./previewWindow";
 
 /**
  * 构造歌词行夹具
@@ -90,6 +90,30 @@ describe("歌词预览窗口", () => {
     const window = buildPreviewWindow(lines, 2, 5);
 
     expect(window.map((row) => row.text)).toEqual([INTERLUDE_TEXT, "", "甲", "乙", "丙"]);
+  });
+});
+
+describe("等待歌词的占位窗口", () => {
+  it("占位文案落在当前行，上下两行留空但仍占三行高度", () => {
+    const rows = buildWaitingWindow("歌词加载中", 3);
+
+    expect(rows.map((row) => row.text)).toEqual(["", "歌词加载中", ""]);
+    expect(rows.map((row) => row.isCurrent)).toEqual([false, true, false]);
+    expect(rows.map((row) => row.isEdge)).toEqual([true, false, true]);
+    expect(new Set(rows.map((row) => row.key)).size).toBe(3);
+  });
+
+  it("行数由窗口尺寸决定，占位始终居中且只有一行有文字", () => {
+    const rows = buildWaitingWindow("暂无歌词", 5);
+
+    expect(rows.map((row) => row.isCurrent)).toEqual([false, false, true, false, false]);
+    expect(rows.filter((row) => row.text !== "")).toHaveLength(1);
+  });
+
+  it("占位窗口与正常歌词共用折行裁剪规则", () => {
+    const rows = buildWaitingWindow("歌词加载中", 3);
+
+    expect(fitPreviewRows(rows, true)).toHaveLength(2);
   });
 });
 

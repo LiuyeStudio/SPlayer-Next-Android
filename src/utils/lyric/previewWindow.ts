@@ -78,6 +78,26 @@ export const buildPreviewWindow = (
 };
 
 /**
+ * 构造等待歌词时的预览窗口
+ *
+ * 加载中与无歌词都没有可显示的行，但版式不能退回小字提示：占位文案挂到当前行，
+ * 上下两行留空，字号、行高与高亮规则与正常歌词完全一致
+ * @param text - 占位文案
+ * @param size - 窗口行数，取奇数
+ * @returns 按显示顺序排列的窗口行
+ */
+export const buildWaitingWindow = (text: string, size: number): PreviewLyricLine[] => {
+  const half = Math.floor(size / 2);
+
+  return Array.from({ length: size }, (_, index) => ({
+    key: `lyric-waiting-${index}`,
+    text: index === half ? text : "",
+    isCurrent: index === half,
+    isEdge: index === 0 || index === size - 1,
+  }));
+};
+
+/**
  * 按当前行是否折行裁剪窗口，保证视觉行数恒定
  *
  * 当前行折成两行时仍占窗口里的一行位置，所以要让出末尾一句，否则整块会从三行变四行

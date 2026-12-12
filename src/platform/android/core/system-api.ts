@@ -5,7 +5,7 @@ import type { IpcResponse, Track } from "@shared/types/player";
 import { subscribeNativeEvent } from "../native";
 import { httpPlugin } from "../plugins/http";
 import { storePlugin } from "../plugins/store";
-import { openExternalNative } from "../plugins/system";
+import { openExternalNative, pickImageNative, type PickedImage } from "../plugins/system";
 import type { SystemApi } from "../types";
 import { saveBlob } from "./file-transfer";
 import { removePath } from "./json-file";
@@ -182,12 +182,17 @@ const fetchRemoteBytes = async (url: string): Promise<IpcResponse<Buffer | null>
 };
 
 /** Android 追加在系统分组上的能力，桌面类型里没有，调用方需运行时探测 */
-interface AndroidSystemApi extends SystemApi {
+export interface AndroidSystemApi extends SystemApi {
   /**
    * 交给系统浏览器打开外链
    * @param url - http(s) 地址
    */
   openExternal: (url: string) => Promise<void>;
+  /**
+   * 拉起系统相册选择图片
+   * @returns 选中图片的字节与 MIME，取消时为 null
+   */
+  pickImage: () => Promise<PickedImage | null>;
 }
 
 /**
@@ -231,6 +236,7 @@ const buildSystemApi = (osInfo: SystemApi["osInfo"]): AndroidSystemApi => ({
   },
   getPathForFile: () => "",
   openExternal: openExternalNative,
+  pickImage: pickImageNative,
 });
 
 /**

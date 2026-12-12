@@ -1,19 +1,24 @@
 <script setup lang="ts">
 /**
  * 全屏播放页的横向翻页容器
- * 页面顺序固定为 [歌词页, 封面页]，初始停在封面页，因此手指向右滑动即切到歌词页
+ * 页面顺序固定为 [封面页, 歌词页]，初始停在封面页，因此手指向左滑动即切到歌词页
  */
-const props = defineProps<{
-  /** 当前页索引，0 为歌词页，1 为封面页 */
-  index: number;
-}>();
+const props = withDefaults(
+  defineProps<{
+    /** 当前页索引，0 为封面页，1 为歌词页 */
+    index: number;
+    /** 是否允许翻页；歌词区收起时锁在封面页，避免划到已经空掉的歌词页 */
+    canFlip?: boolean;
+  }>(),
+  { canFlip: true },
+);
 
 const emit = defineEmits<{
   /** 手势结算后请求切换到目标页 */
   "update:index": [value: number];
 }>();
 
-/** 页数，固定为歌词页 + 封面页 */
+/** 页数，固定为封面页 + 歌词页 */
 const PAGE_COUNT = 2;
 /** 允许翻页的最小横向位移占容器宽度的比例 */
 const FLIP_RATIO = 0.25;
@@ -78,6 +83,7 @@ const isIgnored = (target: EventTarget | null): boolean =>
  */
 const onPointerDown = (event: PointerEvent): void => {
   if (pending) return;
+  if (!props.canFlip) return;
   if (event.pointerType === "mouse" && event.button !== 0) return;
   if (isIgnored(event.target)) return;
   pending = true;

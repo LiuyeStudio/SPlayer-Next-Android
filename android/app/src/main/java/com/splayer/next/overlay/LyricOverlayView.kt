@@ -72,7 +72,7 @@ data class OverlayStyle(
     val wordByWord: Boolean = true,
     /** 切句是否做过渡动画，关闭时直接跳变 */
     val animation: Boolean = true,
-    /** 是否锁定（锁定后点击穿透） */
+    /** 是否锁定，锁定时位置固定、控制条收起，长按歌词本体切换 */
     val locked: Boolean = false,
     /** 控制条锁定按钮文案 */
     val labelLock: String = "锁",
@@ -114,9 +114,11 @@ data class OverlayPerfStats(
  * 用 `TYPE_APPLICATION_OVERLAY` 把一小块文字贴在屏幕最上层，窗口尺寸是歌词外框加一圈命中余量，
  * 因此除浮窗区域外不会拦截其它应用的点击
  *
- * 锁定语义与桌面版一致：锁定即「位置固定 + 触摸穿透」，主窗口整体加上 `FLAG_NOT_TOUCHABLE`，
- * 所有触摸落到下层应用。不可触摸的窗口无法自己接收长按，解锁因此由一个独立的小把手窗口
- * 承担，把手贴在歌词块边缘，长按才解除锁定
+ * 锁定只固定位置并收起控制条，锁定与解锁都在歌词本体上长按切换。锁定态下窗口仍然可触摸，
+ * 因为 `FLAG_NOT_TOUCHABLE` 是整窗开关，加上它窗口连长按都收不到；而同一块像素上要做到
+ * 「长按拦截、短按穿透下层」需要把触摸重新注入下层应用，公开 API 里没有这条路
+ * （`INJECT_EVENTS` 是系统签名权限，`LayoutParams` 的可触摸区域也不在 SDK 内），
+ * 所以锁定态下短按只会被浮窗吞掉，不会落到下层应用
  */
 class LyricOverlayView(
     private val appContext: Context,
@@ -262,20 +264,8 @@ class LyricOverlayView(
         /** 胶囊提示文字颜色，不用纯白以免在深色底上发灰 */
         private const val PILL_TEXT_COLOR = 0xFFF5F5F5.toInt()
 
-        /** 解锁把手直径，单位 dp，小到不挡歌词又要按得住 */
-        private const val UNLOCK_HANDLE_DP = 32
-
-        /** 解锁把手与歌词块边缘的间距，单位 dp */
-        private const val UNLOCK_HANDLE_GAP_DP = 4f
-
-        /** 解锁把手的底色，与胶囊提示同一档半透明黑 */
-        private const val UNLOCK_HANDLE_COLOR = 0xCC202020.toInt()
-
-        /** 判断长按的时长，与系统 ViewConfiguration 的长按阈值一致 */
-        private const val UNLOCK_LONG_PRESS_MS = 500L
-
-        /** 把手按下时的缩放，和普通按钮的按下反馈同一档 */
-        private const val HANDLE_PRESS_SCALE = 0.86f
+        /** 长按切换锁定的时长，与系统 ViewConfiguration 的长按阈值一致 */
+        private const val LOCK_LONG_PRESS_MS = 500L
     }
 
     private val windowManager = appContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
@@ -294,9 +284,6 @@ class LyricOverlayView(
     private val ivLock = ImageView(appContext)
     private val ivClose = ImageView(appContext)
     private val ivOrientation = ImageView(appContext)
-
-    /** 解锁把手：锁定期间单独成窗贴在歌词块边缘，长按解除锁定 */
-    private val unlockHandle = ImageView(appContext)
 
     /** 锁定胶囊提示，复用同一个实例，避免每次提示都新建窗口导致闪烁 */
     private val pill = TextView(appContext).apply {
@@ -325,20 +312,6 @@ class LyricOverlayView(
 
     /** 胶囊提示是否已经挂到窗口上 */
     private var pillAttached = false
-
-    /** 解锁把手的窗口参数，未挂载时为 null */
-    private var handleParams: WindowManager.LayoutParams? = null
-
-    /** 解锁把手是否已经挂到窗口上 */
-    private var handleAttached = false
-
-    /** 长按满时长后执行的解锁任务，抬手或离屏时撤销 */
-    private val unlockRunnable = Runnable {
-        if (!style.locked) return@Runnable
-        unlockHandle.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-        Log.d(TAG, "unlock handle long press")
-        toggleLock()
-    }
 
     private var style = OverlayStyle()
     private var lines: List<OverlayLine> = emptyList()
@@ -388,6 +361,9 @@ class LyricOverlayView(
     private var playing = false
     private var speed = 1f
     private var dragging = false
+
+    /** 本次手势是否已经由长按接管，接管后位移与抬手全部忽略 */
+    private var lockLongPressed = false
 
     /**
      * 播放位置真值来源
@@ -455,9 +431,21 @@ class LyricOverlayView(
 
     private val hideControlsAction = Runnable { hideControls() }
 
+    /**
+     * 长按计时到点，切换锁定或解锁
+     *
+     * 先置接管位再切换状态：切换会收起或弹出控制条，手势剩余的事件如果继续参与拖动与点击，
+     * 抬手那一刻就会顺带把控制条又切一次
+     */
+    private val longPressAction = Runnable {
+        lockLongPressed = true
+        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        Log.d(TAG, "lock long press locked=${style.locked}")
+        toggleLock()
+    }
+
     init {
         buildContent()
-        buildUnlockHandle()
         applyAppearance()
         renderPlaceholder()
     }
@@ -474,7 +462,7 @@ class LyricOverlayView(
         // 窗口可能已被系统移除（权限回收、系统清理悬浮窗），此时 attached 仍是 true，
         // 只认 attached 会让 show() 谎报成功而屏幕上什么都没有，因此再确认一次真实挂载状态
         if (attached && isAttachedToWindow) return true
-        // 每次打开都从解锁状态开始，避免上次锁定后忘记解锁就再也点不动；
+        // 每次打开都从解锁状态开始，避免上次锁定后用户不知道长按才能解锁、以为浮窗点不动；
         // 渲染层随后会用自己的设置再推一次样式，所以由插件把解锁结果回调回去
         style = style.copy(locked = false)
         val params = buildWindowParams()
@@ -486,7 +474,6 @@ class LyricOverlayView(
         windowParams = params
         attached = true
         resetControls()
-        applyLockFlags()
         syncControlIcons()
         resetPerfStats()
         activeIndex = Int.MIN_VALUE
@@ -518,14 +505,15 @@ class LyricOverlayView(
         params.x = nextX
         params.y = nextY
         runCatching { windowManager.updateViewLayout(this, params) }
-        updateUnlockHandlePosition()
     }
 
     /** 移除浮窗并停止计时，可重复调用 */
     fun hide() {
         endLineAnim()
         dismissPillNow()
-        detachUnlockHandle()
+        // 长按计时挂在主线程队列上，窗口收起后到点会去弹胶囊，必须在这里撤销
+        handler.removeCallbacks(longPressAction)
+        lockLongPressed = false
         pendingClamp = false
         if (!attached) {
             stopFrames()
@@ -567,16 +555,13 @@ class LyricOverlayView(
      * @param next - 完整样式快照
      */
     fun applyStyle(next: OverlayStyle) {
-        val lockChanged = next.locked != style.locked
         // 方向、字号、对齐都可能变，旧行快照的坐标与字号随即失效，先收掉过渡再套用
         endLineAnim()
         style = next
         applyAppearance()
         applyLayoutMode()
-        // 锁定状态切换要重设窗口标志并挂出或收起解锁把手，其余样式变更只需同步把手提示文案
-        if (attached) {
-            if (lockChanged) applyLockFlags() else syncUnlockHandle()
-        }
+        // 锁定态下短按不弹控制条，渲染层推下来的锁定状态如果还留着控制条，它就会一直挡在歌词上
+        if (attached && next.locked) hideControls()
         if (!attached) return
         // 尺寸上限可能刚变，窗口变窄变矮后要重新收回屏幕内
         pendingClamp = true
@@ -752,8 +737,6 @@ class LyricOverlayView(
             lastLoggedHeight = height
             post { logGeometry("resize") }
         }
-        // 把手贴的是歌词块的边缘，块一旦改尺寸或换位置就得跟着重算
-        post { updateUnlockHandlePosition() }
         // 实测尺寸只有布局后才知道，而布局过程中改窗口参数会触发重排，因此推到下一帧；
         // changed 覆盖切换竖排导致窗口变高的情况
         if (!pendingClamp && !changed) return
@@ -763,8 +746,9 @@ class LyricOverlayView(
 
     override fun onDetachedFromWindow() {
         stopFrames()
-        // 窗口被系统回收时不会走 hide()，解锁把手是另一个窗口，得在这里一并摘掉
-        detachUnlockHandle()
+        // 窗口被系统回收时不会走 hide()，长按计时如果还在排队，到点会去动一个已经不在的窗口
+        handler.removeCallbacks(longPressAction)
+        lockLongPressed = false
         // 窗口被系统回收时不会走 hide()，这里同步清掉挂载状态，否则 show() 会直接返回成功
         attached = false
         windowParams = null
@@ -1132,126 +1116,12 @@ class LyricOverlayView(
     }
 
     /**
-     * 构建解锁把手
-     *
-     * 主窗口锁定后收不到任何触摸，解锁手势只能落在另一个可触摸的小窗口上，因此把手单独成窗；
-     * 按下开始计时，满 [UNLOCK_LONG_PRESS_MS] 才解除锁定，抬手或滑出即作废
-     */
-    private fun buildUnlockHandle() {
-        val pad = dp(7f).toInt()
-        unlockHandle.setImageResource(R.drawable.ic_overlay_lock)
-        unlockHandle.setColorFilter(Color.argb(CONTROL_ICON_ALPHA, 255, 255, 255))
-        unlockHandle.scaleType = ImageView.ScaleType.FIT_CENTER
-        unlockHandle.setPadding(pad, pad, pad, pad)
-        unlockHandle.background = roundedBackground(UNLOCK_HANDLE_COLOR, UNLOCK_HANDLE_DP / 2f)
-        unlockHandle.setOnTouchListener { view, event ->
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    view.animate()
-                        .scaleX(HANDLE_PRESS_SCALE)
-                        .scaleY(HANDLE_PRESS_SCALE)
-                        .setDuration(CONTROL_FADE_MS)
-                        .start()
-                    handler.removeCallbacks(unlockRunnable)
-                    handler.postDelayed(unlockRunnable, UNLOCK_LONG_PRESS_MS)
-                }
-
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    handler.removeCallbacks(unlockRunnable)
-                    view.animate().scaleX(1f).scaleY(1f).setDuration(CONTROL_FADE_MS).start()
-                }
-            }
-            // 自己吃掉整段手势，避免再走点击与涟漪，长按计时不会被打断
-            true
-        }
-    }
-
-    /**
-     * 同步解锁把手的挂载状态，只有锁定中的可见浮窗才需要它
-     */
-    private fun syncUnlockHandle() {
-        if (!attached || !style.locked) {
-            detachUnlockHandle()
-            return
-        }
-        unlockHandle.contentDescription = style.labelLocked.ifBlank { style.labelUnlock }
-        if (!handleAttached) {
-            val params = buildHandleParams()
-            val failure = runCatching {
-                windowManager.addView(unlockHandle, params)
-            }.exceptionOrNull()
-            if (failure != null) {
-                Log.w(TAG, "addView 失败，解锁把手未能加入窗口", failure)
-                return
-            }
-            handleParams = params
-            handleAttached = true
-        }
-        updateUnlockHandlePosition()
-    }
-
-    /**
-     * 构建解锁把手的窗口参数
-     *
-     * 与主窗口相反，把手必须可触摸，否则长按无从检测；同样不抢焦点，弹出时不会顶掉输入法
-     * @returns 把手用的叠加窗参数
-     */
-    private fun buildHandleParams(): WindowManager.LayoutParams {
-        val size = dp(UNLOCK_HANDLE_DP.toFloat()).toInt()
-        return WindowManager.LayoutParams(
-            size,
-            size,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-            PixelFormat.TRANSLUCENT,
-        ).apply {
-            gravity = Gravity.TOP or Gravity.START
-        }
-    }
-
-    /**
-     * 把解锁把手摆到歌词块边缘
-     *
-     * 优先贴在外框上沿右侧，屏幕顶部放不下时改贴下沿，始终落在歌词正文之外；
-     * 用屏幕绝对坐标，主窗口因重力或尺寸变化移动时把手跟着一起走
-     */
-    private fun updateUnlockHandlePosition() {
-        val params = handleParams ?: return
-        if (!handleAttached || width <= 0 || height <= 0) return
-        val origin = IntArray(2)
-        getLocationOnScreen(origin)
-        val screen = appContext.resources.displayMetrics
-        val size = params.width
-        val gap = dp(UNLOCK_HANDLE_GAP_DP).toInt()
-        val maxX = max(0, screen.widthPixels - size)
-        val maxY = max(0, screen.heightPixels - size)
-        val x = (origin[0] + width - size).coerceIn(0, maxX)
-        val above = origin[1] - size - gap
-        val y = if (above >= 0) above else (origin[1] + height + gap).coerceIn(0, maxY)
-        if (params.x == x && params.y == y) return
-        params.x = x
-        params.y = y
-        runCatching { windowManager.updateViewLayout(unlockHandle, params) }
-    }
-
-    /** 移除解锁把手窗口，浮窗隐藏、解锁与窗口被系统回收时调用 */
-    private fun detachUnlockHandle() {
-        handler.removeCallbacks(unlockRunnable)
-        unlockHandle.animate().cancel()
-        unlockHandle.scaleX = 1f
-        unlockHandle.scaleY = 1f
-        if (!handleAttached) return
-        handleAttached = false
-        handleParams = null
-        runCatching { windowManager.removeView(unlockHandle) }
-    }
-
-    /**
      * 构建窗口参数，位置取自上次拖动结果
      *
      * 持久化的 y 是文字外框的位置，窗口因为留了命中余量比文字高两倍余量，
      * 这里把窗口上边往回抬一个余量，文字才落回用户拖到的位置
+     *
+     * 标志固定在这里，随锁定状态切换的写法已经取消：锁定态必须保持可触摸，否则长按收不到
      * @returns 浮窗窗口参数
      */
     private fun buildWindowParams(): WindowManager.LayoutParams {
@@ -1269,23 +1139,6 @@ class LyricOverlayView(
             y = (prefs.getInt("y", screen.heightPixels * 2 / 3) - hitSlopPx)
                 .coerceIn(0, screen.heightPixels - height.coerceAtLeast(0))
         }
-    }
-
-    /**
-     * 应用锁定状态
-     *
-     * 锁定后主窗口加上 `FLAG_NOT_TOUCHABLE`，触摸整体落到下层应用，位置也随之外观固定；
-     * 解锁手势改由把手窗口承担，主窗口不再需要、也无法再自己处理锁定态的触摸
-     */
-    private fun applyLockFlags() {
-        val params = windowParams ?: return
-        val touchFlag =
-            if (style.locked) WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE else 0
-        params.flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-            touchFlag
-        runCatching { windowManager.updateViewLayout(this, params) }
-        syncUnlockHandle()
     }
 
     /** 开始逐帧推进，播放暂停时不会真的排队 */
@@ -1804,9 +1657,15 @@ class LyricOverlayView(
         tvNext.visibility = if (artist.isNotEmpty()) View.VISIBLE else View.GONE
     }
 
+    /**
+     * 处理歌词本体上的触摸
+     *
+     * 按下即开始长按计时，位移超过拖动阈值就撤销计时并进入拖动；锁定态位置固定，位移只用来
+     * 撤销长按，不移动窗口。长按一旦触发就由它接管本次手势，后续位移与抬手都不再做别的事
+     * @param event - 触摸事件
+     * @returns 始终为 true，浮窗区域内的触摸都由本视图消费
+     */
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        // 锁定后窗口带 FLAG_NOT_TOUCHABLE，事件根本到不了这里；解锁手势由把手窗口负责
-        if (style.locked) return false
         val params = windowParams ?: return false
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
@@ -1815,20 +1674,42 @@ class LyricOverlayView(
                 startX = params.x
                 startY = params.y
                 dragging = false
+                lockLongPressed = false
+                handler.removeCallbacks(longPressAction)
+                handler.postDelayed(longPressAction, LOCK_LONG_PRESS_MS)
             }
 
             MotionEvent.ACTION_MOVE -> {
+                // 长按已经切换过锁定，接下来的位移不属于拖动
+                if (lockLongPressed) return true
                 val dx = event.rawX - downRawX
                 val dy = event.rawY - downRawY
-                if (!dragging && abs(dx) + abs(dy) > dp(DRAG_SLOP_DP)) startDrag()
+                if (!dragging && abs(dx) + abs(dy) > dp(DRAG_SLOP_DP)) {
+                    // 手指开始滑动就不该再算长按，否则拖到一半弹胶囊会让人以为拖不动
+                    handler.removeCallbacks(longPressAction)
+                    if (!style.locked) startDrag()
+                }
                 if (dragging) moveBy(dx, dy)
             }
 
             MotionEvent.ACTION_UP -> {
-                if (dragging) finishDrag() else handleTap()
+                handler.removeCallbacks(longPressAction)
+                if (lockLongPressed) {
+                    lockLongPressed = false
+                    return true
+                }
+                if (dragging) {
+                    finishDrag()
+                } else if (!style.locked) {
+                    // 锁定态下的短按只能被吞掉：系统不允许应用把触摸重新注入下层，
+                    // 所以这里既不出控制条也不移动窗口
+                    handleTap()
+                }
             }
 
             MotionEvent.ACTION_CANCEL -> {
+                handler.removeCallbacks(longPressAction)
+                lockLongPressed = false
                 if (dragging) finishDrag() else lastTapAt = 0L
             }
         }
@@ -1848,7 +1729,6 @@ class LyricOverlayView(
         params.x = (startX + dx).toInt().coerceIn(-maxX, maxX)
         params.y = (startY + dy).toInt().coerceIn(0, maxY)
         runCatching { windowManager.updateViewLayout(this, params) }
-        updateUnlockHandlePosition()
     }
 
     /** 结束拖动并持久化位置 */
@@ -1881,12 +1761,11 @@ class LyricOverlayView(
     /**
      * 切换锁定状态并同步回渲染层
      *
-     * 锁定后窗口整体不可触摸，解锁只剩把手长按这一条路，因此解锁时立刻把控制条摆出来，
-     * 省掉「解锁 → 再点一次才出按钮」这一步
+     * 锁定只收起控制条并固定位置，窗口照样可触摸，否则长按根本到不了本视图；
+     * 解锁时立刻把控制条摆出来，省掉「解锁 → 再点一次才出按钮」这一步
      */
     private fun toggleLock() {
         style = style.copy(locked = !style.locked)
-        applyLockFlags()
         hideControls()
         logGeometry(if (style.locked) "locked" else "unlocked")
         onLockToggled(style.locked)

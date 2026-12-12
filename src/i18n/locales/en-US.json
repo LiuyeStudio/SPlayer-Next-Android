@@ -639,6 +639,10 @@
       "preferenceIgnored": "Lyrics manually selected",
       "apply": "Use these lyrics"
     },
+    "lyricPlaceholder": {
+      "loading": "Loading lyrics",
+      "empty": "No lyrics"
+    },
     "lyricCredit": "Lyrics by",
     "collapse": "Collapse Player",
     "copyLyric": {
@@ -1612,7 +1616,7 @@
       "close": "Close",
       "permissionRequired": "Allow \"Display over other apps\" first",
       "orientation": "Switch vertical / horizontal",
-      "locked": "Long-press the lock icon to unlock",
+      "locked": "Long-press the lyrics to unlock",
       "windowRejected": "The system refused to show the overlay. Allow \"Display over other apps\" for this app"
     },
     "desktopLyricOrientation": {

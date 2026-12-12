@@ -285,7 +285,7 @@ const appearanceCategory: SettingCategory = {
             { value: "apple", labelKey: "settings.playerLayout.apple" },
           ],
           defaultValue: "classic",
-          // 封面占比与自动居中只作用于经典布局
+          // 封面占比只作用于经典布局；自动居中在手机播放页同样生效，两者共用这一组显示条件
           childrenCondition: () => useSettingsStore().player.layout === "classic",
           hideChildren: true,
           children: [

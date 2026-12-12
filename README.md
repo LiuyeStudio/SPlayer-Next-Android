@@ -114,11 +114,23 @@ Download the APK matching your device architecture from [Releases](https://githu
 
 | Package                              | Architecture                         |
 | ------------------------------------ | ------------------------------------ |
-| `SPlayer-Next-1.2.1-arm64-v8a.apk`   | 64-bit ARM, most phones since 2017   |
-| `SPlayer-Next-1.2.1-armeabi-v7a.apk` | 32-bit ARM, older devices            |
-| `SPlayer-Next-1.2.1-x86_64.apk`      | x86_64 emulators and tablets         |
-| `SPlayer-Next-1.2.1-x86.apk`         | x86 emulators and tablets            |
-| `SPlayer-Next-1.2.1-universal.apk`   | Every architecture, largest download |
+| `SPlayer-Next-1.2.2-arm64-v8a.apk`   | 64-bit ARM, most phones since 2017   |
+| `SPlayer-Next-1.2.2-armeabi-v7a.apk` | 32-bit ARM, older devices            |
+| `SPlayer-Next-1.2.2-x86_64.apk`      | x86_64 emulators and tablets         |
+| `SPlayer-Next-1.2.2-x86.apk`         | x86 emulators and tablets            |
+| `SPlayer-Next-1.2.2-universal.apk`   | Every architecture, largest download |
+
+### Mainland China mirror (Lanzou Cloud)
+
+Same packages, faster to download inside mainland China. No account required.
+
+| Package                              | Download                                 |
+| ------------------------------------ | ---------------------------------------- |
+| `SPlayer-Next-1.2.2-arm64-v8a.apk`   | <https://wwbdg.lanzouq.com/ighc34jgfmzc> |
+| `SPlayer-Next-1.2.2-armeabi-v7a.apk` | <https://wwbdg.lanzouq.com/i0ezO4jgfn1e> |
+| `SPlayer-Next-1.2.2-x86_64.apk`      | <https://wwbdg.lanzouq.com/i5byt4jgfn8b> |
+| `SPlayer-Next-1.2.2-x86.apk`         | <https://wwbdg.lanzouq.com/iuKMv4jgfn5i> |
+| `SPlayer-Next-1.2.2-universal.apk`   | <https://wwbdg.lanzouq.com/iRNPA4jgfmxa> |
 
 ## Build from source
 

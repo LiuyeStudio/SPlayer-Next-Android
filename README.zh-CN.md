@@ -108,11 +108,23 @@
 
 | 安装包                               | 适用架构                           |
 | ------------------------------------ | ---------------------------------- |
-| `SPlayer-Next-1.2.1-arm64-v8a.apk`   | 64 位 ARM，2017 年后的绝大多数手机 |
-| `SPlayer-Next-1.2.1-armeabi-v7a.apk` | 32 位 ARM，较老的设备              |
-| `SPlayer-Next-1.2.1-x86_64.apk`      | x86_64 模拟器与平板                |
-| `SPlayer-Next-1.2.1-x86.apk`         | x86 模拟器与平板                   |
-| `SPlayer-Next-1.2.1-universal.apk`   | 全架构通用，体积最大               |
+| `SPlayer-Next-1.2.2-arm64-v8a.apk`   | 64 位 ARM，2017 年后的绝大多数手机 |
+| `SPlayer-Next-1.2.2-armeabi-v7a.apk` | 32 位 ARM，较老的设备              |
+| `SPlayer-Next-1.2.2-x86_64.apk`      | x86_64 模拟器与平板                |
+| `SPlayer-Next-1.2.2-x86.apk`         | x86 模拟器与平板                   |
+| `SPlayer-Next-1.2.2-universal.apk`   | 全架构通用，体积最大               |
+
+### 国内下载（蓝奏云）
+
+包体与 Releases 完全一致，国内下载更快，无需登录。
+
+| 安装包                               | 下载                                     |
+| ------------------------------------ | ---------------------------------------- |
+| `SPlayer-Next-1.2.2-arm64-v8a.apk`   | <https://wwbdg.lanzouq.com/ighc34jgfmzc> |
+| `SPlayer-Next-1.2.2-armeabi-v7a.apk` | <https://wwbdg.lanzouq.com/i0ezO4jgfn1e> |
+| `SPlayer-Next-1.2.2-x86_64.apk`      | <https://wwbdg.lanzouq.com/i5byt4jgfn8b> |
+| `SPlayer-Next-1.2.2-x86.apk`         | <https://wwbdg.lanzouq.com/iuKMv4jgfn5i> |
+| `SPlayer-Next-1.2.2-universal.apk`   | <https://wwbdg.lanzouq.com/iRNPA4jgfmxa> |
 
 ## 从源码构建
 

@@ -3,7 +3,6 @@ defineOptions({ name: "Folders" });
 
 import type { Track } from "@shared/types/player";
 import type { FolderNode } from "@/types/folder";
-import type { DropdownMenuItem } from "@/components/ui/SDropdownMenu.vue";
 import { useLibraryStore } from "@/stores/library";
 import { usePlaylistStore } from "@/stores/playlist";
 import { toast } from "@/composables/useToast";
@@ -18,8 +17,8 @@ import IconLucideChevronRight from "~icons/lucide/chevron-right";
 import IconLucidePlay from "~icons/lucide/play";
 import IconLucideListChecks from "~icons/lucide/list-checks";
 import IconLucideListPlus from "~icons/lucide/list-plus";
-import IconLucideEllipsis from "~icons/lucide/ellipsis";
 import IconLucideFolderPlus from "~icons/lucide/folder-plus";
+import IconLucideArrowLeft from "~icons/lucide/arrow-left";
 
 const { t } = useI18n();
 const router = useRouter();
@@ -33,22 +32,20 @@ const expanded = ref<string[]>([]);
 const selectedFolder = shallowRef<FolderNode | null>(null);
 const songListRef = shallowRef<InstanceType<typeof SongList> | null>(null);
 const createOpen = ref(false);
-
-/** 更多操作菜单 */
-const moreMenuItems = computed<DropdownMenuItem[]>(() => [
-  {
-    key: "createPlaylist",
-    label: t("collection.create", { type: t("collection.playlist") }),
-    icon: IconLucideListPlus,
-  },
-]);
+/** 文件夹列表视图与文件夹内音乐视图的切换 */
+const viewMode = ref<"tree" | "songs">("tree");
 
 /** 顶栏批量管理按钮：进入 / 退出多选 */
 const { batchActive, toggleBatch } = useBatchToggle(songListRef);
 
-/** 处理更多操作 */
-const handleMore = (key: string): void => {
-  if (key === "createPlaylist") createOpen.value = true;
+/** 进入所选文件夹的音乐列表 */
+const openFolder = (): void => {
+  if (selectedFolder.value) viewMode.value = "songs";
+};
+
+/** 退回文件夹列表 */
+const backToTree = (): void => {
+  viewMode.value = "tree";
 };
 
 // 默认展开/选中只在首次拿到非空树时执行一次，之后用户的折叠/选择不再被覆盖
@@ -69,6 +66,7 @@ watch(
     if (current.length === 0) {
       selectedFolder.value = null;
       defaultsApplied = false;
+      viewMode.value = "tree";
       return;
     }
     if (!defaultsApplied && init) {
@@ -155,128 +153,143 @@ onMounted(async () => {
         </div>
       </div>
     </div>
-    <div v-if="folderTree.length > 0" class="flex-1 min-h-0 flex lt-compact:flex-col">
-      <!-- 文件夹树 -->
+    <div v-if="folderTree.length > 0" class="flex min-h-0 flex-1 flex-col gap-2">
+      <!-- 当前选中的文件夹 -->
       <div
-        class="w-64 shrink-0 bg-surface-panel border border-solid border-primary/12 rounded-xl ml-3 mb-3 overflow-hidden lt-compact:mx-3 lt-compact:mb-2 lt-compact:h-44 lt-compact:w-auto"
+        class="mx-3 shrink-0 rounded-xl border border-solid border-primary/12 bg-surface-panel px-3 py-2 lt-compact:mx-3"
       >
-        <STree
-          v-model="selectedFolder"
-          v-model:expanded="expanded"
-          :items="folderTree"
-          :get-key="getKey"
-          :get-children="getChildren"
-          :indent="16"
-        >
-          <template #node="{ node, isExpanded, hasChildren }">
-            <IconLucideChevronRight
-              v-if="hasChildren"
-              class="size-4 shrink-0 text-on-surface-variant/70 transition-transform duration-200"
-              :class="isExpanded ? 'rotate-90' : ''"
-            />
-            <span v-else class="size-4 shrink-0" />
-            <component
-              :is="isExpanded && hasChildren ? IconLucideFolderOpen : IconLucideFolder"
-              class="size-4 shrink-0"
-            />
-            <span class="flex-1 min-w-0 truncate text-sm">{{ node.name }}</span>
-            <span class="shrink-0 text-xs text-on-surface-variant/50 tabular-nums">
-              {{ node.tracks.length }}
-            </span>
-          </template>
-        </STree>
-      </div>
-      <!-- 歌曲列表 -->
-      <div class="flex-1 min-h-0 min-w-0">
-        <SongList
-          v-if="selectedFolder && selectedTracks.length > 0"
-          ref="songListRef"
-          :items="selectedTracks"
-          show-album
-          show-duration
-          sort-key="folders"
-          enable-sort
-        >
-          <template #topInfo>
-            <div
-              class="mx-3 mb-2 flex items-center gap-2 pl-3 pr-6 py-3 bg-surface-panel border-2 border-solid border-primary/12 rounded-xl"
-            >
-              <SButton
-                type="primary"
-                variant="secondary"
-                size="small"
-                round
-                :disabled="selectedTracks.length === 0"
-                @click="handlePlayAll"
-              >
-                <template #icon><IconLucidePlay /></template>
-                <span class="lt-compact:sr-only">{{ t("common.playAll") }}</span>
-              </SButton>
-              <SButton
-                data-batch-toggle
-                variant="secondary"
-                circle
-                size="small"
-                :type="batchActive ? 'primary' : 'default'"
-                :aria-pressed="batchActive"
-                :disabled="selectedTracks.length === 0"
-                :title="
-                  batchActive ? t('songList.batch.exitSelection') : t('songList.batch.manage')
-                "
-                :aria-label="
-                  batchActive ? t('songList.batch.exitSelection') : t('songList.batch.manage')
-                "
-                @click="toggleBatch"
-              >
-                <template #icon><IconLucideListChecks /></template>
-              </SButton>
-              <SDropdownMenu :items="moreMenuItems" align="start" @select="handleMore">
-                <template #trigger>
-                  <SButton
-                    variant="secondary"
-                    circle
-                    size="small"
-                    :disabled="selectedTracks.length === 0"
-                  >
-                    <template #icon><IconLucideEllipsis /></template>
-                  </SButton>
-                </template>
-              </SDropdownMenu>
-              <SButton
-                variant="secondary"
-                circle
-                size="small"
-                :loading="addingFolder"
-                :title="t('library.addFolder')"
-                :aria-label="t('library.addFolder')"
-                @click="handleAddFolder"
-              >
-                <template #icon><IconLucideFolderPlus /></template>
-              </SButton>
-              <SDivider vertical class="h-6 mx-1" />
-              <IconLucideFolderOpen class="size-4 text-primary shrink-0" />
-              <div class="flex-1 min-w-0">
-                <div class="text-sm font-medium truncate">{{ selectedFolder.name }}</div>
-                <div
-                  v-if="selectedFolder.path !== selectedFolder.name"
-                  class="text-xs text-on-surface-variant/60 truncate"
-                >
-                  {{ selectedFolder.path }}
-                </div>
-              </div>
+        <div class="flex items-center gap-2">
+          <SButton
+            type="primary"
+            variant="secondary"
+            size="small"
+            round
+            :disabled="selectedTracks.length === 0"
+            @click="handlePlayAll"
+          >
+            <template #icon><IconLucidePlay /></template>
+            <span class="lt-compact:sr-only">{{ t("common.playAll") }}</span>
+          </SButton>
+          <SButton
+            v-if="viewMode === 'songs'"
+            data-batch-toggle
+            variant="secondary"
+            circle
+            size="small"
+            :type="batchActive ? 'primary' : 'default'"
+            :aria-pressed="batchActive"
+            :disabled="selectedTracks.length === 0"
+            :title="batchActive ? t('songList.batch.exitSelection') : t('songList.batch.manage')"
+            :aria-label="
+              batchActive ? t('songList.batch.exitSelection') : t('songList.batch.manage')
+            "
+            @click="toggleBatch"
+          >
+            <template #icon><IconLucideListChecks /></template>
+          </SButton>
+          <SButton
+            v-else
+            variant="secondary"
+            circle
+            size="small"
+            :disabled="selectedTracks.length === 0"
+            :title="t('collection.create', { type: t('collection.playlist') })"
+            :aria-label="t('collection.create', { type: t('collection.playlist') })"
+            @click="createOpen = true"
+          >
+            <template #icon><IconLucideListPlus /></template>
+          </SButton>
+          <button
+            type="button"
+            class="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-1 py-1 text-left transition-colors duration-150 hover:bg-on-surface/6 active:bg-on-surface/10"
+            @click="openFolder"
+          >
+            <IconLucideFolderOpen class="size-4 shrink-0 text-primary" />
+            <span class="min-w-0 flex-1">
+              <span class="block truncate text-sm font-medium">{{ selectedFolder?.name }}</span>
               <span
-                class="shrink-0 flex items-center gap-1 text-xs text-on-surface-variant/60 lt-compact:hidden"
+                v-if="selectedFolder && selectedFolder.path !== selectedFolder.name"
+                class="block truncate text-xs text-on-surface-variant/60"
               >
-                <IconLucideMusic class="size-3.5" />
-                {{ t("common.totalSongs", { count: selectedTracks.length }) }}
+                {{ selectedFolder.path }}
               </span>
+            </span>
+            <span class="flex shrink-0 items-center gap-1 text-xs text-on-surface-variant/60">
+              <IconLucideMusic class="size-3.5" />
+              {{ selectedTracks.length }}
+            </span>
+            <IconLucideChevronRight
+              v-if="viewMode === 'tree'"
+              class="size-4 shrink-0 text-on-surface-variant/50"
+            />
+          </button>
+        </div>
+      </div>
+      <!-- 文件夹列表 -->
+      <div v-if="viewMode === 'tree'" class="flex min-h-0 flex-1 flex-col gap-2 px-3 pb-3">
+        <div
+          class="min-h-0 flex-1 overflow-hidden rounded-xl border border-solid border-primary/12 bg-surface-panel"
+        >
+          <STree
+            v-model="selectedFolder"
+            v-model:expanded="expanded"
+            :items="folderTree"
+            :get-key="getKey"
+            :get-children="getChildren"
+            :indent="16"
+          >
+            <template #node="{ node, isExpanded, hasChildren }">
+              <IconLucideChevronRight
+                v-if="hasChildren"
+                class="size-4 shrink-0 text-on-surface-variant/70 transition-transform duration-200"
+                :class="isExpanded ? 'rotate-90' : ''"
+              />
+              <span v-else class="size-4 shrink-0" />
+              <component
+                :is="isExpanded && hasChildren ? IconLucideFolderOpen : IconLucideFolder"
+                class="size-4 shrink-0"
+              />
+              <span class="min-w-0 flex-1 truncate text-sm">{{ node.name }}</span>
+              <span class="shrink-0 text-xs text-on-surface-variant/50 tabular-nums">
+                {{ node.tracks.length }}
+              </span>
+            </template>
+          </STree>
+        </div>
+        <SButton
+          class="shrink-0"
+          variant="secondary"
+          :loading="addingFolder"
+          block
+          @click="handleAddFolder"
+        >
+          <template #icon><IconLucideFolderPlus /></template>
+          {{ t("library.addFolder") }}
+        </SButton>
+      </div>
+      <!-- 该文件夹内的音乐 -->
+      <div v-else class="flex min-h-0 flex-1 flex-col">
+        <div class="shrink-0 px-3 pb-2">
+          <SButton variant="secondary" size="small" round @click="backToTree">
+            <template #icon><IconLucideArrowLeft /></template>
+            {{ t("common.back") }}
+          </SButton>
+        </div>
+        <div class="min-h-0 flex-1 min-w-0">
+          <SongList
+            v-if="selectedTracks.length > 0"
+            ref="songListRef"
+            :items="selectedTracks"
+            show-album
+            show-duration
+            sort-key="folders"
+            enable-sort
+          />
+          <div v-else class="flex h-full items-center justify-center">
+            <div class="text-center text-on-surface-variant/50">
+              <IconLucideMusic class="size-10 mx-auto mb-2 opacity-30" />
+              <div class="text-sm">{{ t("common.noData") }}</div>
             </div>
-          </template>
-        </SongList>
-        <div v-else class="h-full flex items-center justify-center">
-          <div class="text-center text-on-surface-variant/50">
-            <IconLucideMusic class="size-10 mx-auto mb-2 opacity-30" />
-            <div class="text-sm">{{ t("common.noData") }}</div>
           </div>
         </div>
       </div>

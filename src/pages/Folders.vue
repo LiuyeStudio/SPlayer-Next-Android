@@ -7,6 +7,7 @@ import type { DropdownMenuItem } from "@/components/ui/SDropdownMenu.vue";
 import { useLibraryStore } from "@/stores/library";
 import { usePlaylistStore } from "@/stores/playlist";
 import { toast } from "@/composables/useToast";
+import { ErrorCode } from "@shared/types/errors";
 import SongList from "@/components/list/SongList.vue";
 import { useBatchToggle } from "@/composables/useBatchToggle";
 import * as player from "@/core/player";
@@ -18,6 +19,7 @@ import IconLucidePlay from "~icons/lucide/play";
 import IconLucideListChecks from "~icons/lucide/list-checks";
 import IconLucideListPlus from "~icons/lucide/list-plus";
 import IconLucideEllipsis from "~icons/lucide/ellipsis";
+import IconLucideFolderPlus from "~icons/lucide/folder-plus";
 
 const { t } = useI18n();
 const router = useRouter();
@@ -95,6 +97,23 @@ const selectedTracks = computed<Track[]>(() => {
 const handlePlayAll = (): void => {
   if (selectedTracks.value.length === 0) return;
   player.playFrom(selectedTracks.value);
+};
+
+/** 在文件夹页直接添加扫描目录，成功后跑增量扫描把新曲目并入树 */
+const addingFolder = ref(false);
+
+const handleAddFolder = async (): Promise<void> => {
+  if (addingFolder.value) return;
+  addingFolder.value = true;
+  try {
+    const res = await libraryStore.addScanDir();
+    if (res.success) libraryStore.startScan(false);
+    else if (res.error === ErrorCode.SCAN_DIR_EXISTS) toast.warning(t("library.folderExists"));
+    else if (res.error === ErrorCode.SCAN_DIR_NESTED) toast.warning(t("library.nestedHint"));
+    else if (res.error !== ErrorCode.SCAN_DIR_NOT_SELECTED && res.error) toast.error(res.error);
+  } finally {
+    addingFolder.value = false;
+  }
 };
 
 /** 文件夹创建为本地歌单 */
@@ -223,6 +242,17 @@ onMounted(async () => {
                   </SButton>
                 </template>
               </SDropdownMenu>
+              <SButton
+                variant="secondary"
+                circle
+                size="small"
+                :loading="addingFolder"
+                :title="t('library.addFolder')"
+                :aria-label="t('library.addFolder')"
+                @click="handleAddFolder"
+              >
+                <template #icon><IconLucideFolderPlus /></template>
+              </SButton>
               <SDivider vertical class="h-6 mx-1" />
               <IconLucideFolderOpen class="size-4 text-primary shrink-0" />
               <div class="flex-1 min-w-0">

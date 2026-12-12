@@ -16,6 +16,8 @@
 
 ---
 
+> 本项目的原始发布地址只有 GitHub，其他渠道均为第三方转载发布，与本项目无关！
+
 ## 功能
 
 ### 播放
@@ -131,6 +133,20 @@ tools/probe/             本地真机排查脚本（不属于应用本体）
 [streaming.md](docs/android/streaming.md)、[player-ui.md](docs/android/player-ui.md)。
 
 ## 参与开发
+
+欢迎提 PR。为了 PR 能顺利合并，需要注意以下几点：
+
+- 添加新功能的 PR：建议在提交前先创建 Issue 说明，以确认这个功能是否确实需要
+- 修复 bug 的 PR：请提供修复前后的说明及重现方式
+- 其他类型的 PR：适当附上说明
+
+贡献代码步骤：
+
+1. 参照[从源码构建](#从源码构建)设置开发环境
+2. Fork 并克隆本仓库代码，切换至 `dev` 分支进行开发
+3. 提交 PR 至 `dev` 分支
+
+仓库约定：
 
 - 注释与提交信息遵循仓库约定（Conventional Commits + 中文摘要，如 `fix: 修复后台切歌后歌词不刷新`）
 - 提交前跑 `pnpm typecheck`、`pnpm lint`、`pnpm test` 与 Prettier

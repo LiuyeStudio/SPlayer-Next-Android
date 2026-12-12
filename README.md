@@ -16,6 +16,9 @@
 
 ---
 
+> The only official release channel for this project is GitHub. Packages found on any other
+> channel are third-party reposts and have nothing to do with this project.
+
 ## Features
 
 ### Playback
@@ -132,6 +135,22 @@ Android-specific design notes live in [docs/android](docs/android) — start wit
 [player-ui.md](docs/android/player-ui.md).
 
 ## Contributing
+
+Pull requests are welcome. To make one easy to merge:
+
+- New feature: open an issue before writing code, so we can confirm the feature is actually
+  wanted
+- Bug fix: describe how the bug shows up and how to reproduce it, plus the behaviour before and
+  after the fix
+- Anything else: include a short explanation of what the change does
+
+Workflow:
+
+1. Set up the development environment as described in [Build from source](#build-from-source)
+2. Fork and clone the repository, then switch to the `dev` branch
+3. Open the pull request against the `dev` branch
+
+Conventions:
 
 - Comments and commit messages follow the repository conventions (Chinese summary in
   Conventional Commits, e.g. `fix: 修复后台切歌后歌词不刷新`)

@@ -58,6 +58,20 @@ android {
             }
         }
     }
+    /**
+     * 按 CPU 架构拆分安装包
+     *
+     * 四种 ABI 各出一个包，另加覆盖全部架构的 universal 包：
+     * 单独分发时体积更小，与 lx-music-mobile 的发版结构一致
+     */
+    splits {
+        abi {
+            enable true
+            reset()
+            include 'armeabi-v7a', 'arm64-v8a', 'x86', 'x86_64'
+            universalApk true
+        }
+    }
     // 发行构建跳过 lintVital：本机镜像无法解析 lint 模型需要的传递依赖
     lint {
         checkReleaseBuilds false

@@ -70,7 +70,15 @@
 
 ## 安装
 
-从 [Releases](https://github.com/LiuyeStudio/SPlayer-Next-Android/releases) 下载最新 APK 安装。APK 使用项目发布密钥签名，侧载需要允许「安装未知来源应用」。
+从 [Releases](https://github.com/LiuyeStudio/SPlayer-Next-Android/releases) 下载与设备架构匹配的 APK 安装。APK 使用项目发布密钥签名，侧载需要允许「安装未知来源应用」。
+
+| 安装包                               | 适用架构                           |
+| ------------------------------------ | ---------------------------------- |
+| `SPlayer-Next-1.2.1-arm64-v8a.apk`   | 64 位 ARM，2017 年后的绝大多数手机 |
+| `SPlayer-Next-1.2.1-armeabi-v7a.apk` | 32 位 ARM，较老的设备              |
+| `SPlayer-Next-1.2.1-x86_64.apk`      | x86_64 模拟器与平板                |
+| `SPlayer-Next-1.2.1-x86.apk`         | x86 模拟器与平板                   |
+| `SPlayer-Next-1.2.1-universal.apk`   | 全架构通用，体积最大               |
 
 ## 从源码构建
 

@@ -70,7 +70,15 @@
 
 ## Install
 
-Download the latest APK from [Releases](https://github.com/LiuyeStudio/SPlayer-Next-Android/releases) and install it. The APK is signed with the project release key; sideloading requires allowing installs from unknown sources.
+Download the APK matching your device architecture from [Releases](https://github.com/LiuyeStudio/SPlayer-Next-Android/releases) and install it. Packages are signed with the project release key; sideloading requires allowing installs from unknown sources.
+
+| Package                              | Architecture                         |
+| ------------------------------------ | ------------------------------------ |
+| `SPlayer-Next-1.2.1-arm64-v8a.apk`   | 64-bit ARM, most phones since 2017   |
+| `SPlayer-Next-1.2.1-armeabi-v7a.apk` | 32-bit ARM, older devices            |
+| `SPlayer-Next-1.2.1-x86_64.apk`      | x86_64 emulators and tablets         |
+| `SPlayer-Next-1.2.1-x86.apk`         | x86 emulators and tablets            |
+| `SPlayer-Next-1.2.1-universal.apk`   | Every architecture, largest download |
 
 ## Build from source
 

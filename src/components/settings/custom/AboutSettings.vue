@@ -1,12 +1,11 @@
 <script setup lang="ts">
-import { getContributors, getLatestRelease, type Contributor } from "@/apis/github";
+import { getContributors, type Contributor } from "@/apis/github";
 import { useCopyText } from "@/composables/useCopyText";
-import { toast } from "@/composables/useToast";
 import { updateSection } from "@/settings/sections/update";
+import { legalSection } from "@/settings/sections/legal";
 import { useUpdateStore } from "@/stores/update";
-import { can, platform } from "@/platform/capabilities";
+import { platform } from "@/platform/capabilities";
 import { openExternal } from "@/utils/url";
-import { compareVersion } from "@/utils/version";
 import {
   APP_VERSION,
   REPO_URL,
@@ -47,42 +46,17 @@ const osInfo = window.api.system.osInfo;
 /** 是否运行在 WebView 外壳（Android），此时 versions 为占位值 */
 const isWebViewShell = platform === "android" || versions.electron === "capacitor";
 
-/** 轻量检查进行中，用于压制重复点击 */
-const checkingRelease = ref(false);
-
-/** 检查更新中：主进程更新服务与 GitHub 比对都算 */
-const checking = computed(() => update.phase === "checking" || checkingRelease.value);
+/** 检查更新中，结果统一由更新 store 处理 */
+const checking = computed(() => update.phase === "checking");
 
 /**
  * 检查更新
  *
- * 桌面端有主进程更新服务；Android 没有，直接比对 GitHub Releases，
- * 因此按能力分流而不是在 store 里塞两套实现
+ * 桌面端走主进程更新服务，Android 直接比对 GitHub Releases，
+ * 两者都经更新 store 收敛到同一个更新弹窗
  */
-const handleCheckUpdate = async (): Promise<void> => {
-  if (can("autoUpdate")) {
-    update.checkManually();
-    return;
-  }
-  checkingRelease.value = true;
-  try {
-    const release = await getLatestRelease(REPO_URL);
-    if (!release) {
-      toast.error(t("settings.about.updateFailed"));
-      return;
-    }
-    if (compareVersion(release.version, APP_VERSION) <= 0) {
-      toast.success(t("settings.about.updateLatest"));
-      return;
-    }
-    toast.warning(t("settings.about.updateFound", { version: release.version }), {
-      duration: 8000,
-      closable: true,
-      action: { label: t("settings.about.openRelease"), onClick: () => openExternal(release.url) },
-    });
-  } finally {
-    checkingRelease.value = false;
-  }
+const handleCheckUpdate = (): void => {
+  update.checkManually();
 };
 
 interface EnvItem {
@@ -384,5 +358,13 @@ onMounted(async () => {
         </div>
       </SCard>
     </section>
+
+    <!-- 服务协议与隐私政策 -->
+    <SettingsSection
+      class="!mb-0"
+      :section="legalSection"
+      :highlight-key="highlightKey"
+      :start-index="13"
+    />
   </div>
 </template>

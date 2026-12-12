@@ -14,6 +14,7 @@ import pluginsCategory from "./categories/plugins";
 import otherCategory from "./categories/other";
 import androidCategory from "./categories/android";
 import { updateSection } from "./sections/update";
+import { legalSection } from "./sections/legal";
 import AboutSettings from "@/components/settings/custom/AboutSettings.vue";
 import IconLucideInfo from "~icons/lucide/info";
 
@@ -32,5 +33,10 @@ export const settingsSchema: SettingCategory[] = [
   pluginsCategory,
   otherCategory,
   androidCategory,
-  { id: "about", icon: IconLucideInfo, component: AboutSettings, sections: [updateSection] },
+  {
+    id: "about",
+    icon: IconLucideInfo,
+    component: AboutSettings,
+    sections: [updateSection, legalSection],
+  },
 ];

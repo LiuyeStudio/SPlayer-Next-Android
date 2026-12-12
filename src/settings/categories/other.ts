@@ -1,5 +1,4 @@
 import type { SettingCategory } from "@/types/settings-schema";
-import router from "@/router";
 import PlatformAccount from "@/components/settings/custom/PlatformAccount.vue";
 import SkipKeywordsConfig from "@/components/settings/custom/SkipKeywordsConfig.vue";
 import { can } from "@/platform/capabilities";
@@ -98,18 +97,6 @@ const otherCategory: SettingCategory = {
           type: "switch",
           binding: { store: "settings", path: "preset.showSubtitle" },
           defaultValue: true,
-        },
-      ],
-    },
-    {
-      id: "legal",
-      items: [
-        {
-          key: "agreementEntry",
-          type: "button",
-          action: () => {
-            void router.push({ name: "agreement" });
-          },
         },
       ],
     },
